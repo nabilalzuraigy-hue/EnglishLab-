@@ -27,6 +27,6 @@ jobs:
         uses: FirebaseExtended/action-hosting-deploy@v0
         with:
           repoToken: "${{ secrets.GITHUB_TOKEN }}"
-          firebaseServiceAccount: "${{ secrets.FIREBASE_SERVICE_ACCOUNT_ENGLISHLAB_YEMEN }}"
+          firebaseServiceAccount: "${{ secrets.FIREBASE_SERVICE_ACCOUNT_ENGLISHLAB_YEMEN || secrets.FIREBASE_SERVICE_ACCOUNT || secrets.FIREBASE_SECRET || secrets.FIREBASE_KEY || secrets.FIREBASE_CONFIG || secrets.FIREBASE_CREDENTIALS }}"
           channelId: live
           projectId: englishlab-yemen
