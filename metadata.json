@@ -1,0 +1,6 @@
+{
+  "name": "EnglishLab",
+  "description": "منصة تعليمية تفاعلية لطلاب قسم اللغة الإنجليزية في الجامعة — أوفلاين أولاً، مقرر جامعي، قصص ومحادثة، بنك أخطاء شخصي، وأرشيف شهري ذكي.",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

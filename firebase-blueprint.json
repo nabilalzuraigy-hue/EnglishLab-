@@ -1,0 +1,189 @@
+{
+  "entities": {
+    "UserAccount": {
+      "title": "UserAccount",
+      "description": "University English department user profile (student, doctor, or admin) with role and year/semester assignment.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 4, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "code": { "type": "string", "minLength": 3, "maxLength": 32, "pattern": "^[A-Z0-9_\\-]+$" },
+        "nameAr": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "email": { "type": "string", "format": "email", "maxLength": 160 },
+        "role": { "type": "string", "enum": ["student", "doctor", "admin"] },
+        "year": { "type": "integer" },
+        "semester": { "type": "integer" },
+        "cefr": { "type": "string", "enum": ["A1", "A2", "B1", "B2", "C1"] },
+        "assignedSubjectIds": { "type": "array" },
+        "assignedYears": { "type": "array" },
+        "xp": { "type": "integer" },
+        "streak": { "type": "integer" },
+        "accent": { "type": "string", "enum": ["en-US", "en-GB"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "code", "nameAr", "role", "year", "semester", "cefr", "createdAt", "updatedAt"]
+    },
+    "AdminMarker": {
+      "title": "AdminMarker",
+      "description": "Trusted RBAC marker document indicating administrator privileges.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 4, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "format": "email", "maxLength": 160 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "createdAt"]
+    },
+    "Subject": {
+      "title": "Subject",
+      "description": "Flexible university English course subject assigned to a doctor and academic year/semester.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 2, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "nameEn": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "nameAr": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "year": { "type": "integer" },
+        "semester": { "type": "integer" },
+        "doctorUid": { "type": "string", "minLength": 4, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "doctorCode": { "type": "string", "minLength": 3, "maxLength": 32 },
+        "cefrTarget": { "type": "string", "enum": ["A1", "A2", "B1", "B2", "C1"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "nameEn", "nameAr", "year", "semester", "doctorUid", "cefrTarget", "createdAt", "updatedAt"]
+    },
+    "LessonPackage": {
+      "title": "LessonPackage",
+      "description": "Interactive curriculum unit or CEFR-graded story published once for students in its year/semester.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 2, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "kind": { "type": "string", "enum": ["curriculum", "story"] },
+        "subjectId": { "type": "string", "minLength": 2, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "doctorUid": { "type": "string", "minLength": 4, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "year": { "type": "integer" },
+        "semester": { "type": "integer" },
+        "cefr": { "type": "string", "enum": ["A1", "A2", "B1", "B2", "C1"] },
+        "titleEn": { "type": "string", "minLength": 2, "maxLength": 160 },
+        "titleAr": { "type": "string", "minLength": 2, "maxLength": 160 },
+        "listeningPassage": { "type": "string", "minLength": 10, "maxLength": 12000 },
+        "published": { "type": "boolean" },
+        "version": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "kind", "subjectId", "doctorUid", "year", "semester", "cefr", "titleEn", "titleAr", "published", "createdAt", "updatedAt"]
+    },
+    "StudentProgress": {
+      "title": "StudentProgress",
+      "description": "Private student completion, mastery >= 80% score, and lightweight latest speech text/percentage.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 2, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "studentUid": { "type": "string", "minLength": 4, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "studentCode": { "type": "string", "minLength": 3, "maxLength": 32 },
+        "subjectId": { "type": "string", "minLength": 2, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "lessonId": { "type": "string", "minLength": 2, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "year": { "type": "integer" },
+        "semester": { "type": "integer" },
+        "overallScore": { "type": "number" },
+        "pronunciationScore": { "type": "number" },
+        "dialogueScore": { "type": "number" },
+        "summaryScore": { "type": "number" },
+        "mastered": { "type": "boolean" },
+        "lastTranscript": { "type": "string", "maxLength": 1000 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "studentUid", "subjectId", "lessonId", "year", "semester", "overallScore", "mastered", "createdAt", "updatedAt"]
+    },
+    "ErrorBankItem": {
+      "title": "ErrorBankItem",
+      "description": "Personal student error bank entry (grammar, vocabulary, pronunciation, listening) with spaced fix tracking.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 2, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "studentUid": { "type": "string", "minLength": 4, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "lessonId": { "type": "string", "minLength": 2, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "category": { "type": "string", "enum": ["grammar", "vocabulary", "pronunciation", "listening"] },
+        "titleAr": { "type": "string", "minLength": 2, "maxLength": 200 },
+        "occurrences": { "type": "integer" },
+        "fixedCount": { "type": "integer" },
+        "mastered": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "studentUid", "lessonId", "category", "titleAr", "occurrences", "fixedCount", "mastered", "createdAt", "updatedAt"]
+    },
+    "ArchiveEntry": {
+      "title": "ArchiveEntry",
+      "description": "Hierarchical monthly archive item stored at archive/academicYear/yearFolder/semesterFolder/monthKey/subjectId/entryId.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 2, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "itemType": { "type": "string", "enum": ["raw_source", "lesson_version", "story_pack", "student_report", "collective_errors"] },
+        "academicYear": { "type": "string", "minLength": 4, "maxLength": 24 },
+        "year": { "type": "integer" },
+        "semester": { "type": "integer" },
+        "subjectId": { "type": "string", "minLength": 2, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorUid": { "type": "string", "minLength": 4, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "studentUid": { "type": "string", "maxLength": 128 },
+        "unitOrReportName": { "type": "string", "minLength": 2, "maxLength": 200 },
+        "payloadSummaryAr": { "type": "string", "minLength": 2, "maxLength": 1000 },
+        "lastTranscript": { "type": "string", "maxLength": 1000 },
+        "storagePath": { "type": "string", "maxLength": 400 },
+        "lockedReadOnly": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "itemType", "academicYear", "year", "semester", "subjectId", "authorUid", "unitOrReportName", "payloadSummaryAr", "createdAt", "updatedAt"]
+    },
+    "SystemSettings": {
+      "title": "SystemSettings",
+      "description": "Admin-managed system configuration & Gemini Free Tier daily quota metadata (never stores raw API keys).",
+      "type": "object",
+      "properties": {
+        "dailyStudentTextLimit": { "type": "integer" },
+        "serverKeyConfigured": { "type": "boolean" },
+        "freeTierNoticeAr": { "type": "string", "minLength": 4, "maxLength": 400 },
+        "updatedByUid": { "type": "string", "minLength": 4, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["dailyStudentTextLimit", "serverKeyConfigured", "freeTierNoticeAr", "updatedByUid", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{uid}": {
+      "schema": { "$ref": "#/entities/UserAccount" },
+      "description": "User profiles containing role, academic year, semester, and CEFR progress."
+    },
+    "/admins/{uid}": {
+      "schema": { "$ref": "#/entities/AdminMarker" },
+      "description": "Trusted administrator lookup collection."
+    },
+    "/subjects/{subjectId}": {
+      "schema": { "$ref": "#/entities/Subject" },
+      "description": "University English department subjects per year and semester."
+    },
+    "/lessons/{lessonId}": {
+      "schema": { "$ref": "#/entities/LessonPackage" },
+      "description": "Published curriculum lessons and graded/AI stories."
+    },
+    "/studentProgress/{progressId}": {
+      "schema": { "$ref": "#/entities/StudentProgress" },
+      "description": "Private student mastery records, scores, and latest transcript text."
+    },
+    "/errorBank/{errorId}": {
+      "schema": { "$ref": "#/entities/ErrorBankItem" },
+      "description": "Private personal error bank items per student."
+    },
+    "/archive/{academicYear}/{yearFolder}/{semesterFolder}/{monthKey}/{subjectId}/{entryId}": {
+      "schema": { "$ref": "#/entities/ArchiveEntry" },
+      "description": "Hierarchical monthly archive folders mirroring computer directory structure: archive/Year/AcademicYear/Semester/Month/Subject/Lesson."
+    },
+    "/systemSettings/{settingId}": {
+      "schema": { "$ref": "#/entities/SystemSettings" },
+      "description": "Admin-only Gemini quota metadata and deployment notice (never holds raw API keys)."
+    }
+  }
+}

@@ -1,0 +1,63 @@
+rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isAdmin() {
+      return isSignedIn()
+        && request.auth.token.email_verified == true
+        && (
+          request.auth.token.email == 'nabilalzuraigy@gmail.com'
+          || firestore.exists(/databases/(default)/documents/admins/$(request.auth.uid))
+        );
+    }
+
+    function userDoc() {
+      return firestore.get(/databases/(default)/documents/users/$(request.auth.uid)).data;
+    }
+
+    function hasUserDoc() {
+      return isSignedIn() && firestore.exists(/databases/(default)/documents/users/$(request.auth.uid));
+    }
+
+    function isValidCourseFile() {
+      return request.resource.size < 15 * 1024 * 1024
+        && (
+          request.resource.contentType.matches('text/.*')
+          || request.resource.contentType == 'application/pdf'
+          || request.resource.contentType == 'application/json'
+        );
+    }
+
+    // Original raw course files uploaded by Doctor (only their assigned subject/year) or Admin
+    match /courses/{yearFolder}/{semesterFolder}/{subjectId}/{fileName} {
+      allow read: if isSignedIn() && (
+        isAdmin()
+        || (hasUserDoc() && (
+          (userDoc().role == 'doctor' && subjectId in userDoc().assignedSubjectIds)
+          || (userDoc().role == 'student' && ('y' + string(userDoc().year)) == yearFolder)
+        ))
+      );
+      allow write: if isSignedIn() && isValidCourseFile() && (
+        isAdmin()
+        || (hasUserDoc() && userDoc().role == 'doctor'
+            && request.auth.token.email_verified == true
+            && subjectId in userDoc().assignedSubjectIds)
+      );
+    }
+
+    // Student & Admin exported reports (JSON/PDF backups)
+    match /exports/{academicYear}/{uid}/{fileName} {
+      allow read: if isSignedIn() && (isAdmin() || request.auth.uid == uid);
+      allow write: if isSignedIn() && request.resource.size < 5 * 1024 * 1024
+        && (isAdmin() || request.auth.uid == uid);
+    }
+
+    // Catch-all deny
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+  }
+}

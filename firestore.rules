@@ -1,0 +1,424 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global Safety Net (Default-Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ==================== PRIMITIVES ====================
+    function isValidId(id) {
+      return id is string && id.size() >= 2 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function hasUserDoc() {
+      return isSignedIn() && exists(/databases/$(database)/documents/users/$(request.auth.uid));
+    }
+
+    function currentUserData() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+    }
+
+    function isAdmin() {
+      return isVerified() && (
+        request.auth.token.email == 'nabilalzuraigy@gmail.com' ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isDoctor() {
+      return isVerified() && hasUserDoc() && currentUserData().role == 'doctor';
+    }
+
+    function isStudent() {
+      return isSignedIn() && hasUserDoc() && currentUserData().role == 'student';
+    }
+
+    function doctorOwnsSubject(subjectId, yearNum) {
+      return isDoctor()
+        && ('assignedYears' in currentUserData() && yearNum in currentUserData().assignedYears)
+        && ('assignedSubjectIds' in currentUserData() && subjectId in currentUserData().assignedSubjectIds);
+    }
+
+    // ==================== VALIDATION BLUEPRINTS ====================
+    function isValidUser(data) {
+      return data is map
+        && data.keys().hasAll(['uid', 'code', 'nameAr', 'role', 'year', 'semester', 'cefr', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'uid', 'code', 'nameAr', 'email', 'role', 'year', 'semester', 'cefr',
+          'assignedSubjectIds', 'assignedYears', 'xp', 'streak', 'accent', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.uid)
+        && data.code is string && data.code.size() >= 3 && data.code.size() <= 32
+        && data.nameAr is string && data.nameAr.size() >= 2 && data.nameAr.size() <= 120
+        && (!('email' in data) || (data.email is string && data.email.size() <= 160))
+        && data.role in ['student', 'doctor', 'admin']
+        && data.year is int && data.year >= 1 && data.year <= 4
+        && data.semester is int && data.semester >= 1 && data.semester <= 2
+        && data.cefr in ['A1', 'A2', 'B1', 'B2', 'C1']
+        && (!('assignedSubjectIds' in data) || (data.assignedSubjectIds is list && data.assignedSubjectIds.size() <= 30))
+        && (!('assignedYears' in data) || (data.assignedYears is list && data.assignedYears.size() <= 4))
+        && (!('xp' in data) || (data.xp is int && data.xp >= 0 && data.xp <= 1000000))
+        && (!('streak' in data) || (data.streak is int && data.streak >= 0 && data.streak <= 5000))
+        && (!('accent' in data) || data.accent in ['en-US', 'en-GB'])
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSubject(data) {
+      return data is map
+        && data.keys().hasAll(['id', 'nameEn', 'nameAr', 'year', 'semester', 'doctorUid', 'cefrTarget', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'nameEn', 'nameAr', 'year', 'semester', 'doctorUid', 'doctorCode', 'cefrTarget', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && data.nameEn is string && data.nameEn.size() >= 2 && data.nameEn.size() <= 120
+        && data.nameAr is string && data.nameAr.size() >= 2 && data.nameAr.size() <= 120
+        && data.year is int && data.year >= 1 && data.year <= 4
+        && data.semester is int && data.semester >= 1 && data.semester <= 2
+        && isValidId(data.doctorUid)
+        && (!('doctorCode' in data) || (data.doctorCode is string && data.doctorCode.size() <= 32))
+        && data.cefrTarget in ['A1', 'A2', 'B1', 'B2', 'C1']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidLesson(data) {
+      return data is map
+        && data.keys().hasAll(['id', 'kind', 'subjectId', 'doctorUid', 'year', 'semester', 'cefr', 'titleEn', 'titleAr', 'published', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'id', 'kind', 'subjectId', 'doctorUid', 'year', 'semester', 'cefr',
+          'titleEn', 'titleAr', 'listeningPassage', 'published', 'version', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.kind in ['curriculum', 'story']
+        && isValidId(data.subjectId)
+        && isValidId(data.doctorUid)
+        && data.year is int && data.year >= 1 && data.year <= 4
+        && data.semester is int && data.semester >= 1 && data.semester <= 2
+        && data.cefr in ['A1', 'A2', 'B1', 'B2', 'C1']
+        && data.titleEn is string && data.titleEn.size() >= 2 && data.titleEn.size() <= 160
+        && data.titleAr is string && data.titleAr.size() >= 2 && data.titleAr.size() <= 160
+        && (!('listeningPassage' in data) || (data.listeningPassage is string && data.listeningPassage.size() <= 12000))
+        && data.published is bool
+        && (!('version' in data) || (data.version is int && data.version >= 1 && data.version <= 1000))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidProgress(data) {
+      return data is map
+        && data.keys().hasAll(['id', 'studentUid', 'subjectId', 'lessonId', 'year', 'semester', 'overallScore', 'mastered', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'id', 'studentUid', 'studentCode', 'subjectId', 'lessonId', 'year', 'semester',
+          'overallScore', 'pronunciationScore', 'dialogueScore', 'summaryScore',
+          'mastered', 'lastTranscript', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.studentUid)
+        && (!('studentCode' in data) || (data.studentCode is string && data.studentCode.size() <= 32))
+        && isValidId(data.subjectId)
+        && isValidId(data.lessonId)
+        && data.year is int && data.year >= 1 && data.year <= 4
+        && data.semester is int && data.semester >= 1 && data.semester <= 2
+        && data.overallScore is number && data.overallScore >= 0 && data.overallScore <= 100
+        && (!('pronunciationScore' in data) || (data.pronunciationScore is number && data.pronunciationScore >= 0 && data.pronunciationScore <= 100))
+        && (!('dialogueScore' in data) || (data.dialogueScore is number && data.dialogueScore >= 0 && data.dialogueScore <= 100))
+        && (!('summaryScore' in data) || (data.summaryScore is number && data.summaryScore >= 0 && data.summaryScore <= 100))
+        && data.mastered is bool
+        && (!('lastTranscript' in data) || (data.lastTranscript is string && data.lastTranscript.size() <= 1000))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidErrorItem(data) {
+      return data is map
+        && data.keys().hasAll(['id', 'studentUid', 'lessonId', 'category', 'titleAr', 'occurrences', 'fixedCount', 'mastered', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'studentUid', 'lessonId', 'category', 'titleAr', 'occurrences', 'fixedCount', 'mastered', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && isValidId(data.studentUid)
+        && isValidId(data.lessonId)
+        && data.category in ['grammar', 'vocabulary', 'pronunciation', 'listening']
+        && data.titleAr is string && data.titleAr.size() >= 2 && data.titleAr.size() <= 200
+        && data.occurrences is int && data.occurrences >= 1 && data.occurrences <= 10000
+        && data.fixedCount is int && data.fixedCount >= 0 && data.fixedCount <= 10
+        && data.mastered is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidArchiveEntry(data) {
+      return data is map
+        && data.keys().hasAll(['id', 'itemType', 'academicYear', 'year', 'semester', 'subjectId', 'authorUid', 'unitOrReportName', 'payloadSummaryAr', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'id', 'itemType', 'academicYear', 'year', 'semester', 'subjectId',
+          'authorUid', 'studentUid', 'unitOrReportName', 'payloadSummaryAr',
+          'lastTranscript', 'storagePath', 'lockedReadOnly', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.itemType in ['raw_source', 'lesson_version', 'story_pack', 'student_report', 'collective_errors']
+        && data.academicYear is string && data.academicYear.size() >= 4 && data.academicYear.size() <= 24
+        && data.year is int && data.year >= 1 && data.year <= 4
+        && data.semester is int && data.semester >= 1 && data.semester <= 2
+        && isValidId(data.subjectId)
+        && isValidId(data.authorUid)
+        && (!('studentUid' in data) || (data.studentUid is string && data.studentUid.size() <= 128))
+        && data.unitOrReportName is string && data.unitOrReportName.size() >= 2 && data.unitOrReportName.size() <= 200
+        && data.payloadSummaryAr is string && data.payloadSummaryAr.size() >= 2 && data.payloadSummaryAr.size() <= 1000
+        && (!('lastTranscript' in data) || (data.lastTranscript is string && data.lastTranscript.size() <= 1000))
+        && (!('storagePath' in data) || (data.storagePath is string && data.storagePath.size() <= 400))
+        && (!('lockedReadOnly' in data) || data.lockedReadOnly is bool)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSystemSettings(data) {
+      return data is map
+        && data.keys().hasAll(['dailyStudentTextLimit', 'serverKeyConfigured', 'freeTierNoticeAr', 'updatedByUid', 'updatedAt'])
+        && data.keys().hasOnly(['dailyStudentTextLimit', 'serverKeyConfigured', 'freeTierNoticeAr', 'updatedByUid', 'updatedAt'])
+        && data.dailyStudentTextLimit is int && data.dailyStudentTextLimit >= 1 && data.dailyStudentTextLimit <= 50
+        && data.serverKeyConfigured is bool
+        && data.freeTierNoticeAr is string && data.freeTierNoticeAr.size() >= 4 && data.freeTierNoticeAr.size() <= 400
+        && isValidId(data.updatedByUid)
+        && data.updatedAt is timestamp;
+    }
+
+    // ==================== COLLECTION RULES ====================
+
+    // Startup connection check document
+    match /test/connection {
+      allow get: if isSignedIn();
+    }
+
+    // Trusted Admin Markers
+    match /admins/{uid} {
+      allow get: if isSignedIn() && isValidId(uid) && (request.auth.uid == uid || isAdmin());
+      allow list: if isAdmin();
+      allow write: if isAdmin() && isValidId(uid);
+    }
+
+    // Users (PII isolated to owner or Admin)
+    match /users/{uid} {
+      allow get: if isSignedIn() && isValidId(uid) && (request.auth.uid == uid || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isSignedIn() && isValidId(uid) && isValidUser(incoming()) && (
+        isAdmin() || (
+          request.auth.uid == uid
+          && incoming().uid == request.auth.uid
+          && incoming().role == 'student'
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+        )
+      );
+      allow update: if isSignedIn() && isValidId(uid) && isValidUser(incoming()) && (
+        isAdmin() || (
+          request.auth.uid == uid
+          && incoming().uid == existing().uid
+          && incoming().role == existing().role
+          && incoming().year == existing().year
+          && incoming().semester == existing().semester
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['xp', 'streak', 'cefr', 'accent', 'updatedAt'])
+        )
+      );
+      allow delete: if isAdmin() && isValidId(uid);
+    }
+
+    // Subjects (Student: own year+semester; Doctor: assigned subject+year; Admin: all)
+    match /subjects/{subjectId} {
+      allow get: if isSignedIn() && isValidId(subjectId) && (
+        isAdmin()
+        || doctorOwnsSubject(subjectId, existing().year)
+        || (isStudent() && existing().year == currentUserData().year && existing().semester == currentUserData().semester)
+      );
+      allow list: if isSignedIn() && (
+        isAdmin()
+        || (isDoctor() && resource.data.doctorUid == request.auth.uid)
+        || (isStudent() && resource.data.year == currentUserData().year && resource.data.semester == currentUserData().semester)
+      );
+      allow create: if isVerified() && isValidId(subjectId) && isValidSubject(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isAdmin();
+      allow update: if isVerified() && isValidId(subjectId) && isValidSubject(incoming())
+        && incoming().id == existing().id
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || (doctorOwnsSubject(subjectId, existing().year)
+              && incoming().doctorUid == existing().doctorUid
+              && incoming().year == existing().year
+              && incoming().diff(existing()).affectedKeys().hasOnly(['nameEn', 'nameAr', 'cefrTarget', 'updatedAt']))
+        );
+      allow delete: if isAdmin() && isValidId(subjectId);
+    }
+
+    // Lessons & Stories
+    match /lessons/{lessonId} {
+      allow get: if isSignedIn() && isValidId(lessonId) && (
+        isAdmin()
+        || doctorOwnsSubject(existing().subjectId, existing().year)
+        || (isStudent() && existing().published == true && (
+            (existing().year == currentUserData().year && existing().semester == currentUserData().semester)
+            || (existing().kind == 'story' && existing().year == currentUserData().year - 1)
+          ))
+      );
+      allow list: if isSignedIn() && (
+        isAdmin()
+        || (isDoctor() && resource.data.doctorUid == request.auth.uid)
+        || (isStudent() && resource.data.published == true && resource.data.year == currentUserData().year)
+      );
+      allow create: if isVerified() && isValidId(lessonId) && isValidLesson(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/subjects/$(incoming().subjectId))
+        && (
+          isAdmin()
+          || (doctorOwnsSubject(incoming().subjectId, incoming().year) && incoming().doctorUid == request.auth.uid)
+        );
+      allow update: if isVerified() && isValidId(lessonId) && isValidLesson(incoming())
+        && incoming().id == existing().id
+        && incoming().subjectId == existing().subjectId
+        && incoming().doctorUid == existing().doctorUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || (doctorOwnsSubject(existing().subjectId, existing().year)
+              && incoming().diff(existing()).affectedKeys().hasOnly(['titleEn', 'titleAr', 'listeningPassage', 'published', 'version', 'updatedAt']))
+        );
+      allow delete: if isAdmin() && isValidId(lessonId);
+    }
+
+    // Private Student Progress (No student can ever read another student's grades)
+    match /studentProgress/{progressId} {
+      allow get: if isSignedIn() && isValidId(progressId) && (
+        isAdmin()
+        || existing().studentUid == request.auth.uid
+        || doctorOwnsSubject(existing().subjectId, existing().year)
+      );
+      allow list: if isSignedIn() && (
+        isAdmin()
+        || resource.data.studentUid == request.auth.uid
+        || (isDoctor() && ('assignedSubjectIds' in currentUserData()) && resource.data.subjectId in currentUserData().assignedSubjectIds)
+      );
+      allow create: if isSignedIn() && isValidId(progressId) && isValidProgress(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/lessons/$(incoming().lessonId))
+        && (isAdmin() || (isStudent() && incoming().studentUid == request.auth.uid));
+      allow update: if isSignedIn() && isValidId(progressId) && isValidProgress(incoming())
+        && incoming().id == existing().id
+        && incoming().studentUid == existing().studentUid
+        && incoming().lessonId == existing().lessonId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || (existing().studentUid == request.auth.uid
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'overallScore', 'pronunciationScore', 'dialogueScore', 'summaryScore',
+                'mastered', 'lastTranscript', 'updatedAt'
+              ]))
+        );
+      allow delete: if isAdmin() && isValidId(progressId);
+    }
+
+    // Personal Student Error Bank
+    match /errorBank/{errorId} {
+      allow get: if isSignedIn() && isValidId(errorId) && (isAdmin() || existing().studentUid == request.auth.uid);
+      allow list: if isSignedIn() && (isAdmin() || resource.data.studentUid == request.auth.uid);
+      allow create: if isSignedIn() && isValidId(errorId) && isValidErrorItem(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (isAdmin() || (isStudent() && incoming().studentUid == request.auth.uid));
+      allow update: if isSignedIn() && isValidId(errorId) && isValidErrorItem(incoming())
+        && incoming().id == existing().id
+        && incoming().studentUid == existing().studentUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || (existing().studentUid == request.auth.uid
+              && incoming().diff(existing()).affectedKeys().hasOnly(['occurrences', 'fixedCount', 'mastered', 'updatedAt']))
+        );
+      allow delete: if isAdmin() && isValidId(errorId);
+    }
+
+    // Hierarchical Monthly Archive Folders:
+    // archive / academicYear / yearFolder / semesterFolder / monthKey / subjectId / entryId
+    match /archive/{academicYear}/{yearFolder}/{semesterFolder}/{monthKey}/{subjectId}/{entryId} {
+      allow get: if isSignedIn()
+        && isValidId(academicYear) && isValidId(yearFolder) && isValidId(semesterFolder)
+        && isValidId(monthKey) && isValidId(subjectId) && isValidId(entryId) && (
+          isAdmin()
+          || doctorOwnsSubject(subjectId, existing().year)
+          || (isStudent() && existing().studentUid == request.auth.uid)
+        );
+      allow list: if isSignedIn() && (
+        isAdmin()
+        || (isDoctor() && ('assignedSubjectIds' in currentUserData()) && subjectId in currentUserData().assignedSubjectIds)
+        || (isStudent() && resource.data.studentUid == request.auth.uid)
+      );
+      allow create: if isSignedIn()
+        && isValidId(academicYear) && isValidId(yearFolder) && isValidId(semesterFolder)
+        && isValidId(monthKey) && isValidId(subjectId) && isValidId(entryId)
+        && isValidArchiveEntry(incoming())
+        && incoming().subjectId == subjectId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || (doctorOwnsSubject(subjectId, incoming().year) && incoming().authorUid == request.auth.uid)
+          || (isStudent() && incoming().itemType == 'student_report'
+              && incoming().authorUid == request.auth.uid
+              && incoming().studentUid == request.auth.uid)
+        );
+      allow update: if isSignedIn()
+        && isValidId(academicYear) && isValidId(yearFolder) && isValidId(semesterFolder)
+        && isValidId(monthKey) && isValidId(subjectId) && isValidId(entryId)
+        && isValidArchiveEntry(incoming())
+        && incoming().id == existing().id
+        && incoming().subjectId == existing().subjectId
+        && incoming().authorUid == existing().authorUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || (existing().lockedReadOnly != true
+              && doctorOwnsSubject(subjectId, existing().year)
+              && incoming().diff(existing()).affectedKeys().hasOnly(['unitOrReportName', 'payloadSummaryAr', 'updatedAt']))
+        );
+      allow delete: if isAdmin()
+        && isValidId(academicYear) && isValidId(yearFolder) && isValidId(semesterFolder)
+        && isValidId(monthKey) && isValidId(subjectId) && isValidId(entryId);
+    }
+
+    // Admin-only System Settings (Gemini quota metadata; never stores API keys)
+    match /systemSettings/{settingId} {
+      allow get: if isSignedIn() && isValidId(settingId) && (isAdmin() || isDoctor());
+      allow list: if isAdmin();
+      allow create, update: if isAdmin() && isValidId(settingId) && isValidSystemSettings(incoming())
+        && incoming().updatedByUid == request.auth.uid
+        && incoming().updatedAt == request.time;
+      allow delete: if isAdmin() && isValidId(settingId);
+    }
+  }
+}

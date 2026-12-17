@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <rect width="512" height="512" rx="96" fill="#0F294A"/>
+  <rect x="64" y="64" width="384" height="384" rx="72" fill="#13335C"/>
+  <!-- Open Book Pages -->
+  <path d="M126 168c44-16 90-10 124 12v176c-34-18-80-22-124-8V168z" fill="#FFFFFF"/>
+  <path d="M386 168c-44-16-90-10-124 12v176c34-18 80-22 124-8V168z" fill="#E2E8F0"/>
+  <!-- Emerald Accent Spine & Voice Bars -->
+  <rect x="246" y="176" width="20" height="184" rx="10" fill="#047857"/>
+  <rect x="156" y="216" width="60" height="16" rx="8" fill="#0F294A" opacity="0.75"/>
+  <rect x="156" y="248" width="48" height="16" rx="8" fill="#0F294A" opacity="0.55"/>
+  <rect x="296" y="212" width="16" height="44" rx="8" fill="#047857"/>
+  <rect x="324" y="198" width="16" height="72" rx="8" fill="#047857"/>
+  <rect x="352" y="218" width="16" height="34" rx="8" fill="#047857"/>
+</svg>
