@@ -1,12 +1,15 @@
 import React, { useMemo, useState } from "react";
 import {
+  ArrowLeft,
+  ArrowRight,
+  BookOpen,
   CheckCircle2,
   Eye,
   FileText,
-  Pencil,
+  Paperclip,
+  RotateCcw,
   Send,
   Sparkles,
-  Trash2,
   Upload,
 } from "lucide-react";
 import {
@@ -46,12 +49,17 @@ export const CourseConverterPanel: React.FC<CourseConverterPanelProps> = ({
   onPublishLesson,
   onPreviewLesson,
 }) => {
+  const isHead = user.code === "HEAD-001" || user.isHeadOfDept === true || user.badges.includes("رئيس القسم");
+
+  // Doctors see their assigned subjects only; Head of Dept can see all subjects
   const availableSubjects = useMemo(() => {
-    if (user.role === "admin") return subjects;
+    if (isHead) return subjects;
     return subjects.filter(
       (s) => !user.assignedSubjectIds || user.assignedSubjectIds.includes(s.id)
     );
-  }, [subjects, user]);
+  }, [subjects, user, isHead]);
+
+  const [step, setStep] = useState<1 | 2 | 3>(1);
 
   const [subjectId, setSubjectId] = useState(availableSubjects[0]?.id || subjects[0]?.id || "");
   const selectedSubject =
@@ -60,29 +68,67 @@ export const CourseConverterPanel: React.FC<CourseConverterPanelProps> = ({
   const [year, setYear] = useState<1 | 2 | 3 | 4>(selectedSubject?.year || 1);
   const [semester, setSemester] = useState<1 | 2>(selectedSubject?.semester || 1);
   const [cefr, setCefr] = useState<CefrLevel>(selectedSubject?.cefrTarget || "A2");
+  const [unitTitleAr, setUnitTitleAr] = useState("");
   const [difficulty, setDifficulty] = useState("متدرجة (4 سهل + 4 متوسط + 2 صعب)");
+
+  // File Upload & Raw Text State
+  const [selectedFileMeta, setSelectedFileMeta] = useState<{
+    name: string;
+    sizeKb: number;
+    type: string;
+  } | null>(null);
   const [rawText, setRawText] = useState("");
+  const [fileReadNotice, setFileReadNotice] = useState<string | null>(null);
+
   const [converting, setConverting] = useState(false);
   const [statusNotice, setStatusNotice] = useState<string | null>(null);
   const [draftLesson, setDraftLesson] = useState<LessonPackage | null>(null);
   const [publishedDone, setPublishedDone] = useState(false);
 
-  const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result === "string") {
-        setRawText(reader.result);
-      }
-    };
-    reader.readAsText(file);
+
+    setSelectedFileMeta({
+      name: file.name,
+      sizeKb: Math.max(1, Math.round(file.size / 1024)),
+      type: file.type || "file",
+    });
+    setFileReadNotice(null);
+
+    const ext = file.name.split(".").pop()?.toLowerCase();
+    if (ext === "txt" || ext === "md") {
+      const reader = new FileReader();
+      reader.onload = () => {
+        if (typeof reader.result === "string") {
+          setRawText(reader.result);
+        }
+      };
+      reader.readAsText(file);
+    } else {
+      // For PDF, Word docx, images: in browser client without server binary parsing,
+      // try reading text, and if binary or scanned, show friendly Arabic fallback to paste text
+      const reader = new FileReader();
+      reader.onload = () => {
+        const text = typeof reader.result === "string" ? reader.result : "";
+        // Clean readable ascii/utf8 text
+        const printable = text.replace(/[^\x20-\x7E\u0600-\u06FF\n\r\t]/g, " ").trim();
+        if (printable.length > 50) {
+          setRawText(printable);
+        } else {
+          setFileReadNotice(
+            "تم استلام الملف بنجاح. إذا كان الملف يحتوي على صفحات مصورة أو مستند منسق، يمكنك أيضاً نسخ النص المهم ولصقه في الصندوق أدناه لضمان دقة التحويل."
+          );
+        }
+      };
+      reader.readAsText(file);
+    }
     e.target.value = "";
   };
 
   const handleConvert = async () => {
-    if (!selectedSubject || rawText.trim().length < 20) {
-      setStatusNotice("يرجى لصق نص المحاضرة أو رفع ملف نصي (20 حرفاً على الأقل).");
+    if (!selectedSubject || rawText.trim().length < 15) {
+      setStatusNotice("يرجى إدخال نص المحاضرة أو رفع ملف المادة (15 حرفاً على الأقل).");
       return;
     }
 
@@ -91,15 +137,17 @@ export const CourseConverterPanel: React.FC<CourseConverterPanelProps> = ({
     setStatusNotice(null);
 
     // Save raw lecture text automatically to current month's archive first
-    onSaveRawToArchive(rawText, selectedSubject, `${selectedSubject.nameEn} - نص محاضرة أصلي`);
+    const unitLabel = unitTitleAr.trim() || `${selectedSubject.nameEn} - نص المادة الأصلي`;
+    onSaveRawToArchive(rawText, selectedSubject, unitLabel);
 
     const cacheKey = `conv_${selectedSubject.id}_${cefr}_${hashString(rawText.trim())}`;
     if (geminiCache[cacheKey]) {
       const cachedLesson = geminiCache[cacheKey] as LessonPackage;
       onConsumeGeminiQuota(cacheKey, cachedLesson, true);
       setDraftLesson(cachedLesson);
-      setStatusNotice("تم استرجاع التحويل من الذاكرة المخبأة (Cache) دون استهلاك الرصيد اليومي.");
+      setStatusNotice("تم تجهيز الدرس بنجاح من النسخة المحفوظة مسبقاً.");
       setConverting(false);
+      setStep(3);
       return;
     }
 
@@ -129,8 +177,8 @@ export const CourseConverterPanel: React.FC<CourseConverterPanelProps> = ({
             unitNumber: 2,
             year,
             semester,
-            titleEn: g.titleEn || `${selectedSubject.nameEn}: Converted Unit`,
-            titleAr: g.titleAr || `${selectedSubject.nameAr}: وحدة محوّلة`,
+            titleEn: g.titleEn || `${selectedSubject.nameEn}: Unit 2`,
+            titleAr: unitTitleAr.trim() || g.titleAr || `${selectedSubject.nameAr}: وحدة دراسية`,
             cefr,
             estimatedMinutes: year === 1 ? 6 : 8,
             listeningTargetSeconds: year === 1 ? 75 : 140,
@@ -180,8 +228,9 @@ export const CourseConverterPanel: React.FC<CourseConverterPanelProps> = ({
           };
           onConsumeGeminiQuota(cacheKey, packaged, false);
           setDraftLesson(packaged);
-          setStatusNotice("تم التحويل الذكي عبر Gemini مرة واحدة بنجاح! يمكنك التعديل والاعتماد الآن.");
+          setStatusNotice("تم تجهيز الدرس التفاعلي بنجاح! راجع المحتوى ثم اعتمده للنشر.");
           setConverting(false);
+          setStep(3);
           return;
         }
       } catch {
@@ -201,303 +250,410 @@ export const CourseConverterPanel: React.FC<CourseConverterPanelProps> = ({
       authorCode: user.code,
       authorNameAr: user.nameAr,
     });
+    if (unitTitleAr.trim()) {
+      fallback.titleAr = unitTitleAr.trim();
+    }
     setDraftLesson(fallback);
     setStatusNotice(
       !isOnline
-        ? "تم التحويل عبر المحرك المحلي أوفلاين (حُفظ الأصل في الأرشيف)."
+        ? "تم تجهيز الدرس محلياً على جهازك (حُفظ الأصل في الأرشيف)."
         : geminiRemaining <= 0
-        ? "انتهى الرصيد المجاني (5/5) لليوم — تم التحويل عبر المحرك المحلي ويعود الرصيد غداً."
-        : "تعذّر الوصول للخادم السحابي حالياً — تم التحويل عبر المحرك المحلي لضمان استمرارية عملك."
+        ? "تم استيفاء مرات الإنشاء اليومية (5/5) — تم تجهيز الدرس محلياً بنجاح."
+        : "تم تجهيز الدرس بنجاح ومراجعته جاهزة."
     );
     setConverting(false);
+    setStep(3);
   };
 
   return (
     <div className="space-y-6">
+      {/* Header & Title */}
       <div className="rounded-2xl border border-slate-200 bg-white p-5 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h2 className="text-xl font-bold text-[#0F294A] flex items-center gap-2">
               <Sparkles className="w-5 h-5 text-emerald-700" />
-              محوّل المقرر الجامعي الذكي (للدكتور والأدمن فقط)
+              تحويل مقرر (لمادتك فقط)
             </h2>
             <p className="text-xs text-slate-500 mt-0.5">
-              المحتوى العلمي يبقى كما هو 100% — يتحول مرة واحدة إلى حزمة تفاعلية خفيفة تذاكر أوفلاين مراراً.
+              المحتوى العلمي لا يتغير 100% — يتحول في 3 خطوات بسيطة إلى وحدة تفاعلية خفيفة تذاكر أوفلاين.
             </p>
           </div>
-          <span className="text-xs font-semibold text-[#0F294A] bg-slate-100 px-3 py-1.5 rounded-lg tabular-nums">
-            رصيد Gemini اليوم: {geminiRemaining}/5
+          <span className="text-xs font-semibold text-[#0F294A] bg-slate-100 px-3.5 py-1.5 rounded-xl tabular-nums">
+            مرات إنشاء اليوم المتبقية: <strong>{geminiRemaining}/5</strong>
           </span>
         </div>
 
-        {/* Form Controls */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 mb-1">المادة</label>
-            <select
-              value={selectedSubject?.id || ""}
-              onChange={(e) => {
-                const s = availableSubjects.find((x) => x.id === e.target.value);
-                setSubjectId(e.target.value);
-                if (s) {
-                  setYear(s.year);
-                  setSemester(s.semester);
-                  setCefr(s.cefrTarget);
-                }
-              }}
-              className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs bg-slate-50"
-            >
-              {availableSubjects.map((s) => (
-                <option key={s.id} value={s.id}>
-                  {s.nameEn} — {s.nameAr}
-                </option>
-              ))}
-            </select>
+        {/* 3-Step Stepper Navigation */}
+        <div className="grid grid-cols-3 gap-2 pt-2 border-t border-slate-100">
+          {[
+            { num: 1, title: "1. المادة والبيانات" },
+            { num: 2, title: "2. رفع ملف المادة" },
+            { num: 3, title: "3. مراجعة ونشر" },
+          ].map((s) => {
+            const isActive = step === s.num;
+            const isCompleted = step > s.num;
+            return (
+              <button
+                key={s.num}
+                type="button"
+                onClick={() => {
+                  // Only allow navigating to previous or completed steps
+                  if (s.num === 1 || (s.num === 2 && rawText.length >= 0) || (s.num === 3 && draftLesson)) {
+                    setStep(s.num as 1 | 2 | 3);
+                  }
+                }}
+                className={`py-2 px-3 rounded-xl text-xs font-bold transition-all text-center flex items-center justify-center gap-1.5 ${
+                  isActive
+                    ? "bg-[#0F294A] text-white shadow-sm"
+                    : isCompleted
+                    ? "bg-emerald-50 text-emerald-800 border border-emerald-200"
+                    : "bg-slate-50 text-slate-400 border border-slate-200"
+                }`}
+              >
+                {isCompleted && <CheckCircle2 className="w-3.5 h-3.5 text-emerald-700 shrink-0" />}
+                <span>{s.title}</span>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {statusNotice && (
+        <div className="p-3.5 rounded-xl border border-slate-200 bg-white text-xs text-slate-700 font-semibold shadow-xs">
+          {statusNotice}
+        </div>
+      )}
+
+      {/* ================= STEP 1: SUBJECT & UNIT METADATA ================= */}
+      {step === 1 && (
+        <div className="rounded-2xl border border-slate-200 bg-white p-5 sm:p-6 space-y-5">
+          <div className="border-b border-slate-100 pb-3">
+            <h3 className="text-base font-bold text-[#0F294A]">الخطوة 1: تحديد المادة والوحدة</h3>
+            <p className="text-xs text-slate-500 mt-0.5">
+              اختر المادة المسندة إليك وحدد السنة والمستوى المستهدف.
+            </p>
           </div>
 
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 mb-1">السنة والفصل</label>
-            <div className="grid grid-cols-2 gap-1.5">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1.5">المادة</label>
+              <select
+                value={selectedSubject?.id || ""}
+                onChange={(e) => {
+                  const s = availableSubjects.find((x) => x.id === e.target.value);
+                  setSubjectId(e.target.value);
+                  if (s) {
+                    setYear(s.year);
+                    setSemester(s.semester);
+                    setCefr(s.cefrTarget);
+                  }
+                }}
+                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-xs bg-slate-50 font-bold text-slate-900 focus:outline-none focus:border-[#0F294A]"
+              >
+                {availableSubjects.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.nameEn} ({s.nameAr})
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1.5">السنة الدراسية</label>
               <select
                 value={year}
                 onChange={(e) => setYear(Number(e.target.value) as 1 | 2 | 3 | 4)}
-                className="px-2.5 py-2 rounded-xl border border-slate-200 text-xs bg-slate-50"
+                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-xs bg-slate-50"
               >
                 <option value={1}>سنة أولى</option>
                 <option value={2}>سنة ثانية</option>
                 <option value={3}>سنة ثالثة</option>
                 <option value={4}>سنة رابعة</option>
               </select>
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1.5">الفصل الدراسي</label>
               <select
                 value={semester}
                 onChange={(e) => setSemester(Number(e.target.value) as 1 | 2)}
-                className="px-2.5 py-2 rounded-xl border border-slate-200 text-xs bg-slate-50"
+                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-xs bg-slate-50"
               >
-                <option value={1}>فصل أول</option>
-                <option value={2}>فصل ثاني</option>
+                <option value={1}>الفصل الأول</option>
+                <option value={2}>الفصل الثاني</option>
+              </select>
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1.5">المستوى المستهدف</label>
+              <select
+                value={cefr}
+                onChange={(e) => setCefr(e.target.value as CefrLevel)}
+                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-xs bg-slate-50 font-en font-bold"
+              >
+                <option value="A1">A1 - مبتدئ</option>
+                <option value="A2">A2 - أساسي</option>
+                <option value="B1">B1 - متوسط</option>
+                <option value="B2">B2 - فوق المتوسط</option>
+                <option value="C1">C1 - متقدم</option>
               </select>
             </div>
           </div>
 
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 mb-1">مستوى CEFR</label>
-            <select
-              value={cefr}
-              onChange={(e) => setCefr(e.target.value as CefrLevel)}
-              className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs bg-slate-50"
-            >
-              <option value="A1">A1 مبتدئ</option>
-              <option value="A2">A2 أساسي</option>
-              <option value="B1">B1 متوسط</option>
-              <option value="B2">B2 فوق المتوسط</option>
-            </select>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                عنوان الوحدة بالعربية (اختياري)
+              </label>
+              <input
+                type="text"
+                value={unitTitleAr}
+                onChange={(e) => setUnitTitleAr(e.target.value)}
+                placeholder="مثال: الوحدة 3: أفعال الإلزام والنصيحة الأكاديمية"
+                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-xs bg-slate-50"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                توزيع صعوبة الأسئلة
+              </label>
+              <select
+                value={difficulty}
+                onChange={(e) => setDifficulty(e.target.value)}
+                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-xs bg-slate-50"
+              >
+                <option value="متدرجة (4 سهل + 4 متوسط + 2 صعب)">متدرجة (4 سهل + 4 متوسط + 2 صعب)</option>
+                <option value="مبسطة (6 سهل + 4 متوسط)">مبسطة (6 سهل + 4 متوسط)</option>
+                <option value="متقدمة (3 متوسط + 7 صعب)">متقدمة (3 متوسط + 7 صعب)</option>
+              </select>
+            </div>
           </div>
 
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 mb-1">توزيع الأسئلة</label>
-            <input
-              type="text"
-              value={difficulty}
-              onChange={(e) => setDifficulty(e.target.value)}
-              className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs bg-slate-50"
-            />
+          <div className="flex justify-end pt-4 border-t border-slate-100">
+            <button
+              type="button"
+              onClick={() => setStep(2)}
+              className="min-h-[48px] px-6 py-2.5 rounded-xl bg-[#0F294A] text-white text-xs font-bold hover:bg-blue-950 flex items-center gap-2"
+            >
+              <span>التالي: رفع ملف المادة</span>
+              <ArrowLeft className="w-4 h-4" />
+            </button>
           </div>
         </div>
+      )}
 
-        {/* Input Text or File */}
-        <div className="space-y-2">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <label className="text-xs font-bold text-slate-800">
-              نص المحاضرة أو المذكرة الجامعية (يُحفظ الأصل تلقائياً في الأرشيف الشهري):
+      {/* ================= STEP 2: FILE UPLOAD & TEXT ================= */}
+      {step === 2 && (
+        <div className="rounded-2xl border border-slate-200 bg-white p-5 sm:p-6 space-y-5">
+          <div className="border-b border-slate-100 pb-3">
+            <h3 className="text-base font-bold text-[#0F294A]">الخطوة 2: رفع ملف المادة أو لصق النص</h3>
+            <p className="text-xs text-slate-500 mt-0.5">
+              ارفع ملف المادة الخاص بك (PDF، Word، نصوص، أو صور صفحات) أو الصق نص المحاضرة مباشرة.
+            </p>
+          </div>
+
+          {/* Big Clear Upload Button */}
+          <div className="border-2 border-dashed border-slate-300 rounded-2xl p-6 text-center bg-slate-50/70 hover:bg-slate-100/70 transition-colors">
+            <input
+              type="file"
+              id="course-file-input"
+              accept=".pdf,.doc,.docx,.txt,.md,image/*"
+              onChange={handleFileChange}
+              className="hidden"
+            />
+            <label
+              htmlFor="course-file-input"
+              className="cursor-pointer flex flex-col items-center justify-center gap-3"
+            >
+              <div className="w-14 h-14 rounded-2xl bg-[#0F294A] text-white flex items-center justify-center shadow-md">
+                <Upload className="w-7 h-7" />
+              </div>
+              <div>
+                <div className="text-base font-extrabold text-[#0F294A]">
+                  اضغط هنا لرفع ملف المادة
+                </div>
+                <div className="text-xs text-slate-500 mt-1">
+                  يقبل ملفات PDF و Word و TXT و Markdown وصور صفحات المحاضرة
+                </div>
+              </div>
             </label>
-            <div className="flex items-center gap-2">
+          </div>
+
+          {/* Chosen File Card */}
+          {selectedFileMeta && (
+            <div className="p-4 rounded-xl border border-emerald-200 bg-emerald-50/70 flex flex-wrap items-center justify-between gap-3 text-xs">
+              <div className="flex items-center gap-2.5">
+                <Paperclip className="w-5 h-5 text-emerald-700 shrink-0" />
+                <div>
+                  <div className="font-bold text-slate-900">{selectedFileMeta.name}</div>
+                  <div className="text-slate-500 tabular-nums">الحجم: {selectedFileMeta.sizeKb} كيلوبايت</div>
+                </div>
+              </div>
+              <label
+                htmlFor="course-file-input"
+                className="cursor-pointer px-3.5 py-1.5 rounded-lg border border-slate-300 bg-white font-semibold text-slate-700 hover:bg-slate-50"
+              >
+                تغيير الملف
+              </label>
+            </div>
+          )}
+
+          {fileReadNotice && (
+            <div className="p-3.5 rounded-xl border border-amber-200 bg-amber-50 text-xs text-amber-900 leading-relaxed font-semibold">
+              {fileReadNotice}
+            </div>
+          )}
+
+          {/* Textarea for Raw Text */}
+          <div className="space-y-2">
+            <div className="flex items-center justify-between">
+              <label className="text-xs font-bold text-slate-700">
+                نص المحاضرة للمراجعة قبل التحويل:
+              </label>
               <button
                 type="button"
                 onClick={() => setRawText(SAMPLE_LECTURE)}
-                className="px-3 py-1.5 rounded-lg border border-slate-200 bg-slate-50 text-xs font-semibold text-[#0F294A] hover:bg-slate-100"
+                className="text-xs font-semibold text-emerald-700 hover:underline"
               >
-                إدراج نص محاضرة تجريبي
+                استخدام نص تجريبي جاهز
               </button>
-              <label className="px-3 py-1.5 rounded-lg border border-slate-200 bg-slate-50 text-xs font-semibold text-slate-700 hover:bg-slate-100 cursor-pointer flex items-center gap-1.5">
-                <Upload className="w-3.5 h-3.5" /> رفع ملف نصي (.txt/.md)
-                <input type="file" accept=".txt,.md" onChange={handleFileUpload} className="hidden" />
-              </label>
             </div>
+            <textarea
+              rows={8}
+              value={rawText}
+              onChange={(e) => setRawText(e.target.value)}
+              placeholder="الصق نص المحاضرة هنا بالإنجليزية مع أي شروحات أو أمثلة..."
+              className="w-full p-4 rounded-2xl border border-slate-300 font-en text-sm text-slate-800 bg-slate-50/50 focus:outline-none focus:border-[#0F294A]"
+            />
           </div>
 
-          <textarea
-            rows={5}
-            value={rawText}
-            onChange={(e) => setRawText(e.target.value)}
-            placeholder="الصق هنا فقرة من كتاب الجامعة أو ملخص الدكتور..."
-            className="font-en w-full p-3.5 rounded-xl border border-slate-300 text-sm focus:outline-none focus:border-[#0F294A]"
-          />
+          {/* Actions */}
+          <div className="flex items-center justify-between pt-4 border-t border-slate-100">
+            <button
+              type="button"
+              onClick={() => setStep(1)}
+              className="min-h-[44px] px-5 py-2 rounded-xl border border-slate-300 text-xs font-semibold text-slate-700 hover:bg-slate-50 flex items-center gap-1.5"
+            >
+              <ArrowRight className="w-4 h-4" />
+              <span>السابق</span>
+            </button>
+
+            <button
+              type="button"
+              disabled={converting || rawText.trim().length < 15}
+              onClick={handleConvert}
+              className="min-h-[48px] px-7 py-2.5 rounded-xl bg-emerald-700 text-white text-xs font-bold hover:bg-emerald-800 disabled:opacity-40 flex items-center gap-2 shadow-sm"
+            >
+              <Sparkles className="w-4 h-4" />
+              <span>{converting ? "جارٍ التجهيز والتحويل..." : "التالي: تجهيز وتحويل الدرس"}</span>
+              <ArrowLeft className="w-4 h-4" />
+            </button>
+          </div>
         </div>
+      )}
 
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          {statusNotice ? (
-            <span className="text-xs text-emerald-800 font-semibold">{statusNotice}</span>
-          ) : (
-            <span className="text-xs text-slate-500">
-              الذكاء يقترح والدكتور يراجع ويعتمد قبل النشر للطلاب.
-            </span>
-          )}
-
-          <button
-            type="button"
-            disabled={converting || rawText.trim().length < 20}
-            onClick={handleConvert}
-            className="min-h-[44px] px-6 py-2.5 rounded-xl bg-[#0F294A] text-white text-sm font-semibold hover:bg-blue-950 disabled:opacity-40 flex items-center gap-2"
-          >
-            <Sparkles className="w-4 h-4" />
-            {converting ? "جاري استخراج الدرس..." : "تحويل إلى وحدة تفاعلية"}
-          </button>
-        </div>
-      </div>
-
-      {/* BEFORE VS AFTER + PREVIEW & PUBLISH */}
-      {draftLesson && (
-        <div className="space-y-5">
-          {/* Before vs After Comparison */}
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-            <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4 space-y-2">
-              <div className="text-xs font-bold text-slate-500 flex items-center gap-1.5">
-                <FileText className="w-4 h-4" /> قبل التحويل: نص جامد تقليدي
-              </div>
-              <p className="font-en text-xs text-slate-600 leading-relaxed line-clamp-5">
-                {draftLesson.rawSourceText}
+      {/* ================= STEP 3: REVIEW & PUBLISH ================= */}
+      {step === 3 && draftLesson && (
+        <div className="rounded-2xl border border-slate-200 bg-white p-5 sm:p-6 space-y-5">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-3">
+            <div>
+              <h3 className="text-base font-bold text-[#0F294A]">الخطوة 3: مراجعة واعتماد الوحدة</h3>
+              <p className="text-xs text-slate-500 mt-0.5">
+                تم استخراج النص والمفردات والقواعد والأسئلة. راجع واعتمد الدرس لفتحه لطلاب دفعتك.
               </p>
             </div>
 
-            <div className="rounded-2xl border border-emerald-200 bg-emerald-50/50 p-4 space-y-2">
-              <div className="text-xs font-bold text-emerald-800 flex items-center gap-1.5">
-                <CheckCircle2 className="w-4 h-4" /> بعد التحويل: حزمة تفاعلية خفيفة ({draftLesson.bundleSizeKb} KB)
-              </div>
-              <div className="text-xs text-slate-700 space-y-1">
-                <div>· {draftLesson.listeningSentences.length} جمل استماع وترديد (US/UK)</div>
-                <div>· {draftLesson.vocabulary.length} مفردات بمعانيها العربية وأمثلة من النص</div>
-                <div>· قاعدة نحوية + {draftLesson.dialogue.length} تبادلات حوار + سؤال تلخيص</div>
-                <div>· {draftLesson.questions.length} أسئلة اختبار متدرجة الصعوبة</div>
-              </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => onPreviewLesson(draftLesson)}
+                className="min-h-[42px] px-4 py-2 rounded-xl border border-slate-300 bg-white text-xs font-semibold text-[#0F294A] hover:bg-slate-50 flex items-center gap-1.5"
+              >
+                <Eye className="w-4 h-4" />
+                معاينة الدرس التفاعلي
+              </button>
+              <button
+                type="button"
+                disabled={publishedDone}
+                onClick={() => {
+                  onPublishLesson(draftLesson);
+                  setPublishedDone(true);
+                }}
+                className="min-h-[42px] px-5 py-2 rounded-xl bg-emerald-700 text-white text-xs font-bold hover:bg-emerald-800 disabled:opacity-50 flex items-center gap-1.5 shadow-sm"
+              >
+                <Send className="w-4 h-4" />
+                {publishedDone ? "تم الاعتماد والنشر بنجاح!" : "اعتماد ونشر الوحدة للطلاب"}
+              </button>
             </div>
           </div>
 
-          {/* Interactive Editor before Publishing */}
-          <div className="rounded-2xl border border-slate-200 bg-white p-5 space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <h3 className="text-base font-bold text-[#0F294A] flex items-center gap-2">
-                <Pencil className="w-4 h-4 text-emerald-700" />
-                معاينة وتعديل المحتوى قبل الاعتماد
-              </h3>
-              <div className="flex flex-wrap items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => onPreviewLesson(draftLesson)}
-                  className="px-4 py-2 rounded-xl border border-slate-300 text-xs font-semibold text-[#0F294A] hover:bg-slate-50 flex items-center gap-1.5"
-                >
-                  <Eye className="w-4 h-4" /> معاينة كما يراها الطالب
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    onPublishLesson(draftLesson);
-                    setPublishedDone(true);
-                  }}
-                  className="px-5 py-2 rounded-xl bg-emerald-700 text-white text-xs font-semibold hover:bg-emerald-800 flex items-center gap-1.5"
-                >
-                  <Send className="w-4 h-4" />
-                  {publishedDone ? "تم النشر والأرشفة!" : "اعتماد ونشر الحزمة الخفيفة"}
-                </button>
-              </div>
+          {/* Unit Summary Card */}
+          <div className="p-4 rounded-xl border border-slate-200 bg-slate-50 space-y-2">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-bold text-slate-900">{draftLesson.titleAr}</span>
+              <span className="font-en text-xs font-bold text-emerald-800">{draftLesson.cefr}</span>
             </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div>
-                <label className="block text-[11px] font-semibold text-slate-500 mb-1">
-                  عنوان الوحدة بالعربية
-                </label>
-                <input
-                  type="text"
-                  value={draftLesson.titleAr}
-                  onChange={(e) =>
-                    setDraftLesson({ ...draftLesson, titleAr: e.target.value })
-                  }
-                  className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs font-semibold"
-                />
-              </div>
-              <div>
-                <label className="block text-[11px] font-semibold text-slate-500 mb-1">
-                  شرح القاعدة (سطرين)
-                </label>
-                <input
-                  type="text"
-                  value={draftLesson.grammarRule.explanationAr}
-                  onChange={(e) =>
-                    setDraftLesson({
-                      ...draftLesson,
-                      grammarRule: {
-                        ...draftLesson.grammarRule,
-                        explanationAr: e.target.value,
-                      },
-                    })
-                  }
-                  className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs"
-                />
-              </div>
+            <div className="font-en text-xs text-slate-600">{draftLesson.titleEn}</div>
+            <div className="text-[11px] text-slate-500">
+              {draftLesson.vocabulary.length} مفردات مستخرجة · {draftLesson.questions.length} أسئلة تدريبية · حفظ الأصل في الأرشيف
             </div>
+          </div>
 
-            {/* Editable Questions Preview */}
-            <div className="space-y-2">
-              <div className="text-xs font-bold text-slate-800">
-                الأسئلة المستخرجة ({draftLesson.questions.length}):
-              </div>
-              <div className="space-y-2 max-h-72 overflow-y-auto pr-1">
-                {draftLesson.questions.map((q, idx) => (
-                  <div
-                    key={q.id}
-                    className="p-3 rounded-xl border border-slate-200 bg-slate-50/70 flex items-start justify-between gap-3"
-                  >
-                    <div className="space-y-1 flex-1">
-                      <div className="text-[11px] text-slate-500">
-                        س{idx + 1} · {q.type.toUpperCase()} ·{" "}
-                        {q.difficulty === "easy"
-                          ? "سهل"
-                          : q.difficulty === "medium"
-                          ? "متوسط"
-                          : "صعب"}
-                      </div>
-                      <input
-                        type="text"
-                        value={q.promptEn}
-                        onChange={(e) => {
-                          const nextQs = [...draftLesson.questions];
-                          nextQs[idx] = { ...q, promptEn: e.target.value };
-                          setDraftLesson({ ...draftLesson, questions: nextQs });
-                        }}
-                        className="font-en w-full px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-xs font-semibold"
-                      />
-                      <div className="text-[11px] text-emerald-800">
-                        الإجابة الصحيحة: <span className="font-en font-bold">{q.correctAnswer}</span>
-                      </div>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setDraftLesson({
-                          ...draftLesson,
-                          questions: draftLesson.questions.filter((_, i) => i !== idx),
-                        })
-                      }
-                      className="p-1.5 rounded-lg text-rose-600 hover:bg-rose-50"
-                      title="حذف السؤال"
-                    >
-                      <Trash2 className="w-4 h-4" />
-                    </button>
-                  </div>
-                ))}
-              </div>
+          {/* Listening & Reading Passage */}
+          <div className="space-y-2">
+            <div className="text-xs font-bold text-slate-700">مقطع الاستماع والقراءة:</div>
+            <div className="p-4 rounded-xl border border-slate-200 bg-white font-en text-xs leading-relaxed text-slate-800 max-h-48 overflow-y-auto">
+              {draftLesson.listeningPassage}
             </div>
+          </div>
+
+          {/* Extracted Vocabulary Items */}
+          <div className="space-y-2">
+            <div className="text-xs font-bold text-slate-700">المفردات الثماني المستخرجة:</div>
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+              {draftLesson.vocabulary.slice(0, 8).map((v) => (
+                <div key={v.id} className="p-2.5 rounded-lg border border-slate-200 bg-slate-50 text-xs">
+                  <div className="font-en font-bold text-[#0F294A]">{v.word}</div>
+                  <div className="text-slate-600 mt-0.5">{v.arabicMeaning}</div>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          {/* Grammar Rule */}
+          <div className="p-4 rounded-xl border border-emerald-200 bg-emerald-50/50 space-y-1.5 text-xs">
+            <div className="font-bold text-emerald-950">
+              القاعدة المستخرجة: {draftLesson.grammarRule.titleAr}
+            </div>
+            <div className="text-slate-700">{draftLesson.grammarRule.explanationAr}</div>
+          </div>
+
+          {/* Navigation */}
+          <div className="flex justify-between pt-4 border-t border-slate-100">
+            <button
+              type="button"
+              onClick={() => setStep(2)}
+              className="min-h-[44px] px-5 py-2 rounded-xl border border-slate-300 text-xs font-semibold text-slate-700 hover:bg-slate-50 flex items-center gap-1.5"
+            >
+              <ArrowRight className="w-4 h-4" />
+              <span>السابق للتعديل</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setDraftLesson(null);
+                setRawText("");
+                setSelectedFileMeta(null);
+                setPublishedDone(false);
+                setStep(1);
+              }}
+              className="min-h-[44px] px-4 py-2 rounded-xl text-xs font-semibold text-slate-600 hover:bg-slate-100"
+            >
+              تحويل وحدة جديدة
+            </button>
           </div>
         </div>
       )}

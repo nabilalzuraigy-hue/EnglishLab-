@@ -96,6 +96,8 @@ export const INITIAL_ACCOUNTS: UserAccount[] = [
     assignedSubjectIds: ["sub-y1-grammar", "sub-y1-pron", "sub-y1-listen", "sub-y2-lit"],
     assignedYears: [1, 2, 3, 4],
     placementCompleted: true,
+    isHeadOfDept: true,
+    isActive: true,
     badges: ["رئيس القسم"],
     lastActiveDate: "2026-12-17",
   },

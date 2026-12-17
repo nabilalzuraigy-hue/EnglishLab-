@@ -765,15 +765,24 @@ export default function App() {
           ) : (
             <nav className="hidden md:flex items-center gap-6 text-sm font-semibold text-slate-600">
               {(
-                [
-                  { id: "analytics", label: "المتابعة والدرجات" },
-                  { id: "converter", label: "تحويل المقرر" },
-                  { id: "manage", label: "المواد والقصص" },
-                  { id: "archive", label: "الأرشيف الشهري" },
-                  ...(currentUser.role === "admin"
-                    ? ([{ id: "firebase", label: "إعدادات Firebase" }] as const)
-                    : []),
-                ] as Array<{ id: StaffTab; label: string }>
+                (currentUser.code === "HEAD-001" || currentUser.isHeadOfDept === true || currentUser.badges?.includes("رئيس القسم")
+                  ? [
+                      { id: "analytics", label: "المتابعة والدرجات" },
+                      { id: "converter", label: "تحويل المقرر" },
+                      { id: "manage", label: "إدارة القسم" },
+                      { id: "archive", label: "الأرشيف الشهري" },
+                    ]
+                  : currentUser.role === "doctor"
+                  ? [
+                      { id: "analytics", label: "متابعة طلابي" },
+                      { id: "converter", label: "تحويل المقرر لمادتك" },
+                      { id: "archive", label: "الأرشيف الشهري" },
+                    ]
+                  : [
+                      { id: "analytics", label: "المتابعة الشاملة (قراءة)" },
+                      { id: "archive", label: "الأرشيف الشهري (قراءة)" },
+                      { id: "firebase", label: "حالة النظام" },
+                    ]) as Array<{ id: StaffTab; label: string }>
               ).map((item) => (
                 <button
                   key={item.id}
@@ -791,7 +800,7 @@ export default function App() {
             </nav>
           )}
 
-          {/* Zone 3: PWA Install + Primary Account/Role Switcher */}
+          {/* Zone 3: PWA Install + Primary Account/Role Switcher (Name & Role Only, NO Codes) */}
           <div className="flex items-center gap-2 shrink-0">
             <PWAInstallButton />
             <button
@@ -803,29 +812,43 @@ export default function App() {
               className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-[#0F294A] text-white text-xs font-semibold hover:bg-blue-950 whitespace-nowrap shrink-0 flex items-center gap-1.5"
             >
               <UserCheck className="w-3.5 h-3.5" />
-              <span>{currentUser.nameAr.split(" ")[0]}</span>
-              <span className="font-mono-num opacity-75">({currentUser.code})</span>
+              <span className="truncate max-w-[150px]">{currentUser.nameAr}</span>
+              <span className="text-[11px] opacity-80 font-normal">
+                (
+                {currentUser.code === "HEAD-001" || currentUser.isHeadOfDept === true || currentUser.badges?.includes("رئيس القسم")
+                  ? "رئيس القسم"
+                  : currentUser.role === "admin"
+                  ? "مشرف"
+                  : currentUser.role === "doctor"
+                  ? "أستاذ المادة"
+                  : "طالب"}
+                )
+              </span>
             </button>
           </div>
         </div>
       </header>
 
-      {/* WORKSPACE STATUS STRIP (CEFR | XP | Streak | Online/Offline | Remaining AI + Quick Role Demo) */}
+      {/* WORKSPACE STATUS STRIP (Clean Arabic terms, NO XP, NO Streak, NO Codes) */}
       <div className="border-b border-slate-200 bg-white px-4 sm:px-6 py-2">
         <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-2 text-xs">
           <div className="flex flex-wrap items-center gap-3 text-slate-700 font-semibold">
-            <span>
-              CEFR: <strong className="font-en text-[#0F294A]">{currentUser.cefr}</strong>
-            </span>
-            <span className="text-slate-300">|</span>
-            <span className="font-mono-num">
-              XP: <strong className="text-emerald-700">{currentUser.xp}</strong>
-            </span>
-            <span className="text-slate-300">|</span>
-            <span className="font-mono-num">
-              Streak: <strong className="text-amber-600">{currentUser.streak}d</strong>
-            </span>
-            <span className="text-slate-300">|</span>
+            {currentUser.role === "student" && (
+              <>
+                <span>
+                  المستوى: <strong className="font-en text-[#0F294A]">{currentUser.cefr}</strong>
+                </span>
+                <span className="text-slate-300">|</span>
+                <span className="font-mono-num">
+                  نقاط: <strong className="text-emerald-700">{currentUser.xp}</strong>
+                </span>
+                <span className="text-slate-300">|</span>
+                <span className="font-mono-num">
+                  أيام متتالية: <strong className="text-amber-600">{currentUser.streak}</strong>
+                </span>
+                <span className="text-slate-300">|</span>
+              </>
+            )}
             <button
               type="button"
               onClick={() =>
@@ -837,10 +860,10 @@ export default function App() {
               className={`flex items-center gap-1 font-bold ${
                 isOnline ? "text-emerald-700" : "text-amber-700"
               }`}
-              title="اضغط لتجربة وضع أوفلاين / متصل"
+              title="اضغط لتجربة وضع متصل / غير متصل"
             >
               {isOnline ? <Wifi className="w-3.5 h-3.5" /> : <WifiOff className="w-3.5 h-3.5" />}
-              <span>{isOnline ? "متصل" : "أوفلاين"}</span>
+              <span>{isOnline ? "متصل" : "غير متصل (محفوظ في جهازك)"}</span>
               {state.syncQueue.length > 0 && (
                 <span className="font-mono-num text-[11px] text-amber-700 flex items-center gap-0.5">
                   <RefreshCw className="w-3 h-3" /> ({state.syncQueue.length} بانتظار المزامنة)
@@ -850,7 +873,7 @@ export default function App() {
             <span className="text-slate-300">|</span>
             <span className="font-mono-num flex items-center gap-1 text-[#0F294A]">
               <Sparkles className="w-3.5 h-3.5 text-emerald-700" />
-              ذكاء متبقي: <strong>{geminiRemaining}/5</strong>
+              مرات إنشاء اليوم: <strong>{geminiRemaining}/5</strong>
             </span>
             {currentUser.role === "student" && (
               <>
@@ -1017,6 +1040,49 @@ export default function App() {
               }));
               showToast("تم حذف المادة.");
             }}
+            onUpdateSubject={(sub) => {
+              setState((prev) => ({
+                ...prev,
+                subjects: prev.subjects.map((s) => (s.id === sub.id ? sub : s)),
+              }));
+              showToast(`تم تحديث مادة "${sub.nameEn}" بنجاح.`);
+            }}
+            onToggleCodeActive={(code) => {
+              setState((prev) => ({
+                ...prev,
+                accounts: prev.accounts.map((a) =>
+                  a.code === code ? { ...a, isActive: a.isActive === false ? true : false } : a
+                ),
+              }));
+              showToast(`تم تغيير حالة الكود ${code}.`);
+            }}
+            onBulkAddStudents={(students) => {
+              setState((prev) => {
+                const existingCodes = new Set(prev.accounts.map((a) => a.code.toUpperCase()));
+                const newStudents = students.filter((s) => !existingCodes.has(s.code.toUpperCase()));
+                const newCohort = newStudents.map((acc) => ({
+                  code: acc.code,
+                  nameAr: acc.nameAr,
+                  year: acc.year,
+                  semester: acc.semester,
+                  cefr: acc.cefr,
+                  xp: 0,
+                  streak: 0,
+                  completionPct: 0,
+                  avgScore: 0,
+                  avgPronunciation: 0,
+                  avgDialogue: 0,
+                  avgSummary: 0,
+                  masteryCount: 0,
+                }));
+                return {
+                  ...prev,
+                  accounts: [...newStudents, ...prev.accounts],
+                  cohortStudents: [...newCohort, ...prev.cohortStudents],
+                };
+              });
+              showToast(`تم استيراد ${students.length} طالب بنجاح.`);
+            }}
             onAddStudentCode={(acc) => {
               setState((prev) => ({
                 ...prev,
@@ -1178,19 +1244,31 @@ export default function App() {
         ) : (
           <div
             className={`grid h-full items-center ${
-              currentUser.role === "admin" ? "grid-cols-5" : "grid-cols-4"
+              currentUser.code === "HEAD-001" || currentUser.isHeadOfDept === true || currentUser.badges?.includes("رئيس القسم")
+                ? "grid-cols-4"
+                : "grid-cols-3"
             }`}
           >
             {(
-              [
-                { id: "analytics", label: "المتابعة", icon: BarChart3 },
-                { id: "converter", label: "تحويل مقرر", icon: Sparkles },
-                { id: "manage", label: "الإدارة", icon: Settings },
-                { id: "archive", label: "الأرشيف", icon: Archive },
-                ...(currentUser.role === "admin"
-                  ? ([{ id: "firebase", label: "Firebase", icon: Cloud }] as const)
-                  : []),
-              ] as Array<{ id: StaffTab; label: string; icon: typeof BarChart3 }>
+              (currentUser.code === "HEAD-001" || currentUser.isHeadOfDept === true || currentUser.badges?.includes("رئيس القسم")
+                ? [
+                    { id: "analytics", label: "المتابعة", icon: BarChart3 },
+                    { id: "converter", label: "تحويل مقرر", icon: Sparkles },
+                    { id: "manage", label: "الإدارة", icon: Settings },
+                    { id: "archive", label: "الأرشيف", icon: Archive },
+                  ]
+                : currentUser.role === "doctor"
+                ? [
+                    { id: "analytics", label: "المتابعة", icon: BarChart3 },
+                    { id: "converter", label: "تحويل مقرر", icon: Sparkles },
+                    { id: "archive", label: "الأرشيف", icon: Archive },
+                  ]
+                : [
+                    { id: "analytics", label: "المتابعة", icon: BarChart3 },
+                    { id: "archive", label: "الأرشيف", icon: Archive },
+                    { id: "firebase", label: "حالة النظام", icon: Cloud },
+                  ]
+              ) as Array<{ id: StaffTab; label: string; icon: typeof BarChart3 }>
             ).map((t) => {
               const Icon = t.icon;
               const active = staffTab === t.id;
@@ -1289,8 +1367,20 @@ export default function App() {
               <div className="font-en text-slate-600">{currentUser.nameEn}</div>
               <div className="text-slate-500 flex items-center gap-2 pt-1">
                 <span>الكود: <strong className="font-mono-num text-[#0F294A]">{currentUser.code}</strong></span>
-                <span>·</span>
-                <span>الدور: <strong>{currentUser.role === "admin" ? "أدمن" : currentUser.role === "doctor" ? "دكتور" : "طالب"}</strong></span>
+                <span>
+                  الدور:{" "}
+                  <strong>
+                    {currentUser.code === "HEAD-001" ||
+                    currentUser.isHeadOfDept === true ||
+                    currentUser.badges?.includes("رئيس القسم")
+                      ? "رئيس القسم"
+                      : currentUser.role === "admin"
+                      ? "مشرف (قراءة فقط)"
+                      : currentUser.role === "doctor"
+                      ? "أستاذ المادة"
+                      : "طالب"}
+                  </strong>
+                </span>
               </div>
             </div>
 

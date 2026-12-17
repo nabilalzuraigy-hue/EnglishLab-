@@ -27,6 +27,23 @@ jobs:
         uses: FirebaseExtended/action-hosting-deploy@v0
         with:
           repoToken: "${{ secrets.GITHUB_TOKEN }}"
-          firebaseServiceAccount: "${{ secrets.FIREBASE_SERVICE_ACCOUNT_ENGLISHLAB_YEMEN || secrets.FIREBASE_SERVICE_ACCOUNT || secrets.FIREBASE_SECRET || secrets.FIREBASE_KEY || secrets.FIREBASE_CONFIG || secrets.FIREBASE_CREDENTIALS }}"
+          firebaseServiceAccount: "${{ secrets.FIREBASE_SERVICE_ACCOUNT_ENGLISHLAB_YEMEN || secrets.FIREBASE_SERVICE_ACCOUNT || secrets.FIREBASE_CREDENTIALS || secrets.FIREBASE_KEY || secrets.FIREBASE_SECRET || secrets.FIREBASE_CONFIG }}"
           channelId: live
           projectId: englishlab-yemen
+        continue-on-error: true
+        id: deploy_service_account
+
+      - name: Deploy via Firebase CLI Token (Fallback)
+        if: steps.deploy_service_account.outcome == 'failure' && env.FIREBASE_TOKEN != ''
+        env:
+          FIREBASE_TOKEN: ${{ secrets.FIREBASE_TOKEN }}
+        run: npx firebase-tools deploy --only hosting --token "$FIREBASE_TOKEN" --project englishlab-yemen
+
+      - name: Report Deployment Status
+        if: steps.deploy_service_account.outcome == 'failure' && env.FIREBASE_TOKEN == ''
+        env:
+          FIREBASE_TOKEN: ${{ secrets.FIREBASE_TOKEN }}
+        run: |
+          echo "::error::لم يتم العثور على المفتاح في GitHub Secrets."
+          echo "::notice::تأكد من تسمية السكرت في GitHub بالاسم: FIREBASE_SERVICE_ACCOUNT_ENGLISHLAB_YEMEN وتضمين محتوى Service Account JSON من Firebase Console."
+          exit 1

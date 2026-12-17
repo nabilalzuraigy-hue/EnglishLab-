@@ -20,6 +20,8 @@ export interface UserAccount {
   accent: AccentType;
   assignedSubjectIds?: string[]; // For doctors
   assignedYears?: Array<1 | 2 | 3 | 4>; // For doctors
+  isHeadOfDept?: boolean;
+  isActive?: boolean;
   placementCompleted: boolean;
   badges: string[];
   lastActiveDate: string;
@@ -327,6 +329,8 @@ export interface CohortStudentSummary {
   avgSummary: number;
   masteryCount: number;
 }
+
+export type CohortStudentStats = CohortStudentSummary;
 
 export interface GeminiQuotaState {
   dateKey: string; // YYYY-MM-DD
