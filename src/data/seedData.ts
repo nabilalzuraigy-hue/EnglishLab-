@@ -1,4 +1,5 @@
 import {
+  ArchiveEntry,
   CefrCanDoSkill,
   CohortStudentSummary,
   EnglishLabState,
@@ -93,8 +94,8 @@ export const INITIAL_ACCOUNTS: UserAccount[] = [
     streak: 0,
     dailyGoalMinutes: 15,
     accent: "en-GB",
-    assignedSubjectIds: ["sub-y1-grammar", "sub-y1-pron", "sub-y1-listen", "sub-y2-lit"],
-    assignedYears: [1, 2, 3, 4],
+    assignedSubjectIds: [],
+    assignedYears: [],
     placementCompleted: true,
     isHeadOfDept: true,
     isActive: true,
@@ -2986,9 +2987,14 @@ export function createInitialState(): EnglishLabState {
 
   return {
     currentUserCode: "",
-    accounts: INITIAL_ACCOUNTS,
-    subjects: INITIAL_SUBJECTS,
-    lessons: INITIAL_LESSONS,
+    accounts: INITIAL_ACCOUNTS.map((a) => ({ ...a, isDemo: true })),
+    subjects: INITIAL_SUBJECTS.map((s) => ({ ...s, isDemo: true })),
+    lessons: INITIAL_LESSONS.map((l) => ({
+      ...l,
+      isDemo: true,
+      reviewedByStaff: true,
+      approvalStatus: "published" as const,
+    })),
     downloadedLessonIds: ["les-y1-gram-u1", "story-y1-world-1", "story-y1-sami-1"],
     unlockedStoryIds: [
       "story-y1-world-1",
@@ -3190,7 +3196,7 @@ export function createInitialState(): EnglishLabState {
         reviewCount: 1,
       },
     ],
-    archiveEntries: [
+    archiveEntries: ([
       {
         id: "arch-1",
         academicYear: "2026-2027",
@@ -3318,10 +3324,10 @@ export function createInitialState(): EnglishLabState {
         synced: true,
         payloadSummaryAr: "أكثر 3 أخطاء شيوعاً: 1) نسيان -s المفرد (64%)، 2) الخلط بين /p/ و /b/ (52%)، 3) الفعل بعد Does (47%).",
       },
-    ],
+    ] as ArchiveEntry[]).map((ar) => ({ ...ar, isDemo: true })),
     manualFolders: [],
     lockedSemesters: [],
-    cohortStudents: INITIAL_COHORT,
+    cohortStudents: INITIAL_COHORT.map((st) => ({ ...st, isDemo: true })),
     geminiQuota: {
       dateKey: todayStr,
       usedToday: 0,

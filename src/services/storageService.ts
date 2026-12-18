@@ -1,14 +1,59 @@
-import { createInitialState, getCurrentMonthMeta } from "../data/seedData";
+import {
+  createInitialState,
+  getCurrentMonthMeta,
+  INITIAL_COHORT,
+  INITIAL_LESSONS,
+  INITIAL_SUBJECTS,
+} from "../data/seedData";
 import {
   ArchiveEntry,
+  CohortStudentSummary,
   EnglishLabState,
   ErrorBankItem,
   LessonCompletionRecord,
   LessonPackage,
+  Subject,
   UserAccount,
 } from "../types/englishlab";
 
 const STORAGE_KEY = "englishlab_state_v1";
+
+const SEED_SUBJECT_IDS = new Set(INITIAL_SUBJECTS.map((s) => s.id));
+const SEED_LESSON_IDS = new Set(INITIAL_LESSONS.map((l) => l.id));
+const SEED_COHORT_CODES = new Set(INITIAL_COHORT.map((c) => c.code));
+const SEED_ARCHIVE_IDS = new Set(["arch-1", "arch-2", "arch-3", "arch-4", "arch-5", "arch-6"]);
+const LEGACY_HEAD_SEED_SUBJECTS = new Set([
+  "sub-y1-grammar",
+  "sub-y1-pron",
+  "sub-y1-listen",
+  "sub-y2-lit",
+]);
+
+export function isDemoSubject(sub: Pick<Subject, "id" | "isDemo">): boolean {
+  if (sub.isDemo === false) return false;
+  return sub.isDemo === true || SEED_SUBJECT_IDS.has(sub.id);
+}
+
+export function isDemoLesson(les: Pick<LessonPackage, "id" | "isDemo">): boolean {
+  if (les.isDemo === false) return false;
+  return les.isDemo === true || SEED_LESSON_IDS.has(les.id);
+}
+
+export function isDemoStudent(st: Pick<CohortStudentSummary, "code" | "isDemo">): boolean {
+  if (st.isDemo === false) return false;
+  return st.isDemo === true || SEED_COHORT_CODES.has(st.code);
+}
+
+export function isDemoArchiveEntry(ar: Pick<ArchiveEntry, "id" | "isDemo">): boolean {
+  if (ar.isDemo === false) return false;
+  return ar.isDemo === true || SEED_ARCHIVE_IDS.has(ar.id);
+}
+
+export function getLessonStatusLabelAr(les: LessonPackage): "مسودة" | "بانتظار الاعتماد" | "منشورة" {
+  if (les.approvalStatus === "draft") return "مسودة";
+  if (les.approvalStatus === "pending_approval") return "بانتظار الاعتماد";
+  return "منشورة";
+}
 
 export function loadState(): EnglishLabState {
   try {
@@ -36,6 +81,19 @@ export function loadState(): EnglishLabState {
     }
     if (!parsed.academicYearLabel) {
       parsed.academicYearLabel = getCurrentMonthMeta().academicYear;
+    }
+    if (Array.isArray(parsed.accounts)) {
+      parsed.accounts = parsed.accounts.map((acc) => {
+        if (acc.code === "HEAD-001" && Array.isArray(acc.assignedSubjectIds)) {
+          const allLegacy =
+            acc.assignedSubjectIds.length > 0 &&
+            acc.assignedSubjectIds.every((id) => LEGACY_HEAD_SEED_SUBJECTS.has(id));
+          if (allLegacy) {
+            return { ...acc, assignedSubjectIds: [], assignedYears: [] };
+          }
+        }
+        return acc;
+      });
     }
     if (Array.isArray(parsed.errorBank)) {
       parsed.errorBank = parsed.errorBank.map((e) => ({
@@ -88,6 +146,7 @@ export function isLessonVisibleToStudent(
   nowMs: number = Date.now()
 ): boolean {
   if (lesson.hiddenByStaff) return false;
+  if (lesson.approvalStatus === "draft") return false;
   if (lesson.scheduledPublishAt) {
     const scheduledTs = new Date(lesson.scheduledPublishAt).getTime();
     if (!Number.isNaN(scheduledTs) && scheduledTs > nowMs) {

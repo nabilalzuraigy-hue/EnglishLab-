@@ -7,16 +7,31 @@
     --font-mono: "JetBrains Mono", monospace;
   }
 
+  *, *::before, *::after {
+    box-sizing: border-box;
+  }
+
   html {
     font-family: var(--font-ar);
     scroll-behavior: smooth;
+    overflow-x: clip;
+    max-width: 100%;
+    width: 100%;
   }
 
   body {
     font-family: var(--font-ar);
     background-color: #f8fafc;
     color: #0f172a;
-    overflow-x: hidden;
+    overflow-x: clip;
+    max-width: 100%;
+    width: 100%;
+  }
+
+  #root {
+    overflow-x: clip;
+    max-width: 100%;
+    width: 100%;
   }
 }
 

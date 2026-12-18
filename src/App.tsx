@@ -71,6 +71,15 @@ import { LessonPlayerModal } from "./components/LessonPlayerModal";
 import { VoiceCheckModal } from "./components/VoiceCheckModal";
 import { PWAInstallButton } from "./components/PWAInstallButton";
 
+function isHeadAccount(acc?: UserAccount): boolean {
+  if (!acc) return false;
+  return (
+    acc.code === "HEAD-001" ||
+    acc.isHeadOfDept === true ||
+    acc.badges?.includes("رئيس القسم") === true
+  );
+}
+
 export default function App() {
   const [state, setState] = useState<EnglishLabState>(() => loadState());
   const [studentTab, setStudentTab] = useState<StudentTab>("home");
@@ -79,7 +88,11 @@ export default function App() {
     const acc =
       initial.accounts.find((a) => a.code === initial.currentUserCode) ||
       initial.accounts[0];
-    return acc?.role === "admin" ? "analytics" : "my_subject";
+    return isHeadAccount(acc)
+      ? "manage"
+      : acc?.role === "admin"
+      ? "analytics"
+      : "my_subject";
   });
   const [activeLesson, setActiveLesson] = useState<{
     lesson: LessonPackage;
@@ -211,6 +224,8 @@ export default function App() {
       if (!state.voiceCheck?.completed) {
         setShowVoiceCheck(true);
       }
+    } else if (isHeadAccount(found)) {
+      setStaffTab("manage");
     } else if (found.role === "admin") {
       setStaffTab("analytics");
     } else {
@@ -662,12 +677,15 @@ export default function App() {
   ) => {
     const lesson = state.lessons.find((l) => l.id === record.lessonId);
     if (!lesson) return;
-    const autoArch = buildAutoArchiveForCompletion(
-      currentUser,
-      lesson,
-      record.subjectNameAr,
-      record
-    );
+    const autoArch: ArchiveEntry = {
+      ...buildAutoArchiveForCompletion(
+        currentUser,
+        lesson,
+        record.subjectNameAr,
+        record
+      ),
+      isDemo: false,
+    };
 
     setState((prev) => {
       const updatedAccounts = prev.accounts.map((acc) => {
@@ -773,6 +791,7 @@ export default function App() {
       synced: isOnline,
       payloadSummaryAr: "ملف الدكتور الأصلي المحفوظ تلقائياً قبل التحويل التفاعلي.",
       rawTextSnapshot: rawText,
+      isDemo: false,
     };
     if (firebaseStatus.configured && firebaseStatus.authUid && isOnline) {
       void uploadCourseSourceToStorage(
@@ -797,7 +816,14 @@ export default function App() {
       (l) => l.subjectId === lesson.subjectId && l.titleEn === lesson.titleEn
     ).length;
     const version = existingVersions + 1;
-    const finalLesson = { ...lesson, version };
+    const headPublisher = isHeadAccount(currentUser);
+    const finalLesson: LessonPackage = {
+      ...lesson,
+      version,
+      isDemo: false,
+      reviewedByStaff: headPublisher,
+      approvalStatus: lesson.approvalStatus || (headPublisher ? "published" : "pending_approval"),
+    };
 
     const archEntry: ArchiveEntry = {
       id: `arch-les-${Date.now().toString(36)}`,
@@ -817,6 +843,7 @@ export default function App() {
       synced: isOnline,
       payloadSummaryAr: `وحدة تفاعلية معتمدة منشورة بواسطة ${currentUser.nameAr} (${finalLesson.questions.length} أسئلة).`,
       lessonSnapshot: finalLesson,
+      isDemo: false,
     };
 
     setState((prev) => ({
@@ -892,30 +919,33 @@ export default function App() {
     );
   }
 
-  const isHead =
-    currentUser.code === "HEAD-001" ||
-    currentUser.isHeadOfDept === true ||
-    currentUser.badges?.includes("رئيس القسم");
+  const isHead = isHeadAccount(currentUser);
 
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-900 pb-20 md:pb-8">
+    <div className="min-h-screen w-full max-w-full overflow-x-clip bg-slate-50 text-slate-900 pb-24 md:pb-8">
       {/* TOP BAR (Strict 3-zone header: Brand — Nav Links — Single Primary Action) */}
-      <header className="sticky top-0 z-30 h-14 bg-white/95 backdrop-blur-md border-b border-slate-200 px-4 sm:px-6">
-        <div className="max-w-7xl mx-auto h-full flex items-center justify-between gap-4 sm:gap-8">
+      <header className="sticky top-0 z-30 h-14 w-full bg-white/95 backdrop-blur-md border-b border-slate-200 px-2.5 sm:px-6">
+        <div className="max-w-7xl mx-auto h-full flex items-center justify-between gap-2 sm:gap-6 min-w-0">
           {/* Zone 1: Wordmark + Department Icon */}
           <button
             type="button"
             onClick={() =>
               currentUser.role === "student"
                 ? setStudentTab("home")
-                : setStaffTab(currentUser.role === "admin" ? "analytics" : "my_subject")
+                : setStaffTab(
+                    isHead
+                      ? "manage"
+                      : currentUser.role === "admin"
+                      ? "analytics"
+                      : "my_subject"
+                  )
             }
-            className="text-lg sm:text-xl font-extrabold tracking-tight text-[#0F294A] whitespace-nowrap shrink-0 flex items-center gap-2"
+            className="text-base sm:text-xl font-extrabold tracking-tight text-[#0F294A] whitespace-nowrap shrink-0 flex items-center gap-1.5 sm:gap-2"
           >
             <img
               src="/department-header-icon.png"
               alt="شعار قسم اللغة الإنجليزية"
-              className="w-9 h-9 rounded-xl border border-slate-200 bg-white p-0.5 object-contain shrink-0"
+              className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl border border-slate-200 bg-white p-0.5 object-contain shrink-0"
             />
             <span className="font-en">EnglishLab</span>
           </button>
@@ -951,10 +981,9 @@ export default function App() {
               {(
                 (isHead
                   ? [
-                      { id: "my_subject", label: "مادتي" },
-                      { id: "converter", label: "رفع مادتي" },
-                      { id: "analytics", label: "متابعة طلابي" },
                       { id: "manage", label: "شؤون القسم" },
+                      { id: "analytics", label: "متابعة طلابي" },
+                      { id: "my_subject", label: "مادتي" },
                       { id: "account", label: "حسابي" },
                     ]
                   : currentUser.role === "doctor"
@@ -987,7 +1016,7 @@ export default function App() {
           )}
 
           {/* Zone 3: PWA Install + Account Button (Name & Role / Year+Semester Only, NO Codes) */}
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0 min-w-0">
             <PWAInstallButton />
             <button
               type="button"
@@ -996,10 +1025,12 @@ export default function App() {
                   ? setStudentTab("account")
                   : setStaffTab("account")
               }
-              className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-[#0F294A] text-white text-xs font-semibold hover:bg-blue-950 whitespace-nowrap shrink-0 flex items-center gap-1.5"
+              className="min-h-[34px] sm:min-h-[38px] px-2 sm:px-3.5 py-1 sm:py-1.5 rounded-xl bg-[#0F294A] text-white text-[11px] sm:text-xs font-semibold hover:bg-blue-950 whitespace-nowrap shrink-0 flex items-center gap-1 sm:gap-1.5 max-w-[140px] sm:max-w-none"
             >
-              <UserCheck className="w-3.5 h-3.5" />
-              <span className="truncate max-w-[130px] sm:max-w-[180px]">{currentUser.nameAr}</span>
+              <UserCheck className="w-3.5 h-3.5 shrink-0" />
+              <span className="truncate max-w-[92px] min-[400px]:max-w-[125px] sm:max-w-[180px]">
+                {currentUser.nameAr}
+              </span>
               <span className="text-[11px] opacity-80 font-normal hidden sm:inline">
                 (
                 {isHead
@@ -1017,7 +1048,7 @@ export default function App() {
       </header>
 
       {/* MAIN CONTENT CONTAINER */}
-      <main className="max-w-7xl mx-auto px-4 sm:px-6 py-5 sm:py-7">
+      <main className="max-w-7xl w-full mx-auto px-3 sm:px-6 py-4 sm:py-7 min-w-0">
         {currentUser.role === "student" ? (
           <StudentViews
             tab={studentTab}
@@ -1268,10 +1299,24 @@ export default function App() {
               }));
               showToast(`تم حفظ تعديلات "${updatedLesson.titleAr}".`);
             }}
+            onApproveLesson={(lessonId) => {
+              setState((prev) => ({
+                ...prev,
+                lessons: prev.lessons.map((l) =>
+                  l.id === lessonId
+                    ? { ...l, approvalStatus: "published", reviewedByStaff: true }
+                    : l
+                ),
+              }));
+              showToast("تم اعتماد الوحدة ونشرها بنجاح.");
+            }}
             onLogout={handleLogout}
             onChangeTab={setStaffTab}
             onAddSubject={(sub) => {
-              setState((prev) => ({ ...prev, subjects: [sub, ...prev.subjects] }));
+              setState((prev) => ({
+                ...prev,
+                subjects: [{ ...sub, isDemo: false }, ...prev.subjects],
+              }));
               showToast(`تمت إضافة مادة "${sub.nameEn}"`);
             }}
             onDeleteSubject={(subId) => {
@@ -1304,7 +1349,7 @@ export default function App() {
                     return { ...s, doctorCode: doc.code, doctorNameAr: doc.nameAr };
                   }
                   if (s.doctorCode === doc.code && !selectedSet.has(s.id)) {
-                    return { ...s, doctorCode: "HEAD-001", doctorNameAr: "رئاسة القسم" };
+                    return { ...s, doctorCode: "", doctorNameAr: "غير معيّن" };
                   }
                   return s;
                 }),
@@ -1485,7 +1530,9 @@ export default function App() {
             onBulkAddStudents={(students) => {
               setState((prev) => {
                 const existingCodes = new Set(prev.accounts.map((a) => a.code.toUpperCase()));
-                const newStudents = students.filter((s) => !existingCodes.has(s.code.toUpperCase()));
+                const newStudents = students
+                  .filter((s) => !existingCodes.has(s.code.toUpperCase()))
+                  .map((s) => ({ ...s, isDemo: false }));
                 const newCohort = newStudents.map((acc) => ({
                   code: acc.code,
                   nameAr: acc.nameAr,
@@ -1500,6 +1547,7 @@ export default function App() {
                   avgDialogue: 0,
                   avgSummary: 0,
                   masteryCount: 0,
+                  isDemo: false,
                 }));
                 return {
                   ...prev,
@@ -1510,16 +1558,17 @@ export default function App() {
               showToast(`تم استيراد ${students.length} طالب بنجاح.`);
             }}
             onAddStudentCode={(acc) => {
+              const cleanAcc: UserAccount = { ...acc, isDemo: false };
               setState((prev) => ({
                 ...prev,
-                accounts: [acc, ...prev.accounts],
+                accounts: [cleanAcc, ...prev.accounts],
                 cohortStudents: [
                   {
-                    code: acc.code,
-                    nameAr: acc.nameAr,
-                    year: acc.year,
-                    semester: acc.semester,
-                    cefr: acc.cefr,
+                    code: cleanAcc.code,
+                    nameAr: cleanAcc.nameAr,
+                    year: cleanAcc.year,
+                    semester: cleanAcc.semester,
+                    cefr: cleanAcc.cefr,
                     xp: 0,
                     streak: 0,
                     completionPct: 0,
@@ -1528,42 +1577,50 @@ export default function App() {
                     avgDialogue: 0,
                     avgSummary: 0,
                     masteryCount: 0,
+                    isDemo: false,
                   },
                   ...prev.cohortStudents,
                 ],
               }));
-              showToast(`تم إصدار كود ${acc.code} للطالب ${acc.nameAr}`);
+              showToast(`تم إصدار كود ${cleanAcc.code} للطالب ${cleanAcc.nameAr}`);
             }}
             onPublishStory={(story) => {
               const monthMeta = getCurrentMonthMeta();
+              const cleanStory: LessonPackage = {
+                ...story,
+                isDemo: false,
+                approvalStatus: "published",
+                reviewedByStaff: true,
+              };
               const arch: ArchiveEntry = {
                 id: `arch-st-${Date.now().toString(36)}`,
                 academicYear: monthMeta.academicYear,
-                year: story.year,
-                semester: story.semester,
+                year: cleanStory.year,
+                semester: cleanStory.semester,
                 monthKey: monthMeta.key,
                 monthLabelAr: monthMeta.labelAr,
-                subjectId: story.subjectId,
-                subjectNameAr: `القصص: ${story.storySectionAr || "قصص"}`,
-                unitOrReportName: `${story.titleAr} (${story.storyCefrRange || story.cefr})`,
+                subjectId: cleanStory.subjectId,
+                subjectNameAr: `القصص: ${cleanStory.storySectionAr || "قصص"}`,
+                unitOrReportName: `${cleanStory.titleAr} (${cleanStory.storyCefrRange || cleanStory.cefr})`,
                 itemType: "story_pack",
                 version: 1,
                 authorCode: currentUser.code,
                 authorNameAr: currentUser.nameAr,
                 createdAt: new Date().toISOString(),
                 synced: isOnline,
-                payloadSummaryAr: `قصة مولدة مرة واحدة للجميع (${story.listeningTargetSeconds}ث · 8 كلمات جديدة · القاعدة: ${story.targetGrammarLabel || story.grammarRule.titleAr}).`,
-                lessonSnapshot: story,
+                payloadSummaryAr: `قصة مولدة مرة واحدة للجميع (${cleanStory.listeningTargetSeconds}ث · 8 كلمات جديدة · القاعدة: ${cleanStory.targetGrammarLabel || cleanStory.grammarRule.titleAr}).`,
+                lessonSnapshot: cleanStory,
+                isDemo: false,
               };
               setState((prev) => ({
                 ...prev,
-                lessons: [story, ...prev.lessons],
-                unlockedStoryIds: prev.unlockedStoryIds.includes(story.id)
+                lessons: [cleanStory, ...prev.lessons],
+                unlockedStoryIds: prev.unlockedStoryIds.includes(cleanStory.id)
                   ? prev.unlockedStoryIds
-                  : [...prev.unlockedStoryIds, story.id],
+                  : [...prev.unlockedStoryIds, cleanStory.id],
                 archiveEntries: [arch, ...prev.archiveEntries],
               }));
-              showToast(`تم نشر القصة "${story.titleAr}" لجميع طلاب سنتها وأرشفتها في ${monthMeta.labelAr}`);
+              showToast(`تم نشر القصة "${cleanStory.titleAr}" لجميع طلاب سنتها وأرشفتها في ${monthMeta.labelAr}`);
             }}
             onCreateManualFolder={(folder: ManualArchiveFolder) => {
               setState((prev) => ({
@@ -1638,9 +1695,9 @@ export default function App() {
       </main>
 
       {/* MOBILE BOTTOM TAB BAR (Thumb Zone, total sticky <= 15% height) */}
-      <nav className="md:hidden fixed bottom-0 left-0 right-0 z-30 h-14 pb-safe bg-white/95 backdrop-blur-md border-t border-slate-200">
+      <nav className="md:hidden fixed bottom-0 inset-x-0 w-full max-w-full z-30 h-16 pb-safe bg-white/95 backdrop-blur-md border-t border-slate-200">
         {currentUser.role === "student" ? (
-          <div className="grid grid-cols-5 h-full items-center">
+          <div className="grid grid-cols-5 h-full w-full items-center">
             {(
               [
                 { id: "home", label: "اليوم", icon: Home },
@@ -1669,10 +1726,8 @@ export default function App() {
           </div>
         ) : (
           <div
-            className={`grid h-full items-center ${
-              isHead
-                ? "grid-cols-5"
-                : currentUser.role === "doctor"
+            className={`grid h-full w-full items-center ${
+              isHead || currentUser.role === "doctor"
                 ? "grid-cols-4"
                 : "grid-cols-3"
             }`}
@@ -1680,10 +1735,9 @@ export default function App() {
             {(
               (isHead
                 ? [
-                    { id: "my_subject", label: "مادتي", icon: BookOpen },
-                    { id: "converter", label: "رفع مادتي", icon: Sparkles },
-                    { id: "analytics", label: "متابعة طلابي", icon: BarChart3 },
                     { id: "manage", label: "شؤون القسم", icon: Settings },
+                    { id: "analytics", label: "متابعة طلابي", icon: BarChart3 },
+                    { id: "my_subject", label: "مادتي", icon: BookOpen },
                     { id: "account", label: "حسابي", icon: UserCheck },
                   ]
                 : currentUser.role === "doctor"
@@ -1707,11 +1761,11 @@ export default function App() {
                   key={t.id}
                   type="button"
                   onClick={() => setStaffTab(t.id)}
-                  className={`flex flex-col items-center justify-center h-full text-[10px] font-semibold ${
+                  className={`flex flex-col items-center justify-center h-full min-w-0 text-[10px] font-semibold ${
                     active ? "text-[#0F294A]" : "text-slate-500"
                   }`}
                 >
-                  <Icon className={`w-5 h-5 ${active ? "text-emerald-700" : ""}`} />
+                  <Icon className={`w-5 h-5 shrink-0 ${active ? "text-emerald-700" : ""}`} />
                   <span className="mt-0.5 truncate max-w-full px-0.5">{t.label}</span>
                 </button>
               );

@@ -6,6 +6,7 @@ import {
   BarChart3,
   BookOpen,
   CalendarClock,
+  CheckCircle2,
   ChevronDown,
   ChevronUp,
   Download,
@@ -41,7 +42,15 @@ import {
 } from "../types/englishlab";
 import { ArchiveTreeView } from "./ArchiveTreeView";
 import { CourseConverterPanel } from "./CourseConverterPanel";
-import { areArabicNamesSimilar, exportJsonDownload } from "../services/storageService";
+import {
+  areArabicNamesSimilar,
+  exportJsonDownload,
+  getLessonStatusLabelAr,
+  isDemoArchiveEntry,
+  isDemoLesson,
+  isDemoStudent,
+  isDemoSubject,
+} from "../services/storageService";
 import { exportFullExcelBackup } from "../services/excelExportService";
 import { FirebaseRuntimeStatus } from "../services/firebaseService";
 import { PWAInstallButton } from "./PWAInstallButton";
@@ -63,6 +72,26 @@ const CEFR_ARABIC_NAMES: Record<CefrLevel, string> = {
   C1: "متقدم",
 };
 
+function getUnitArchiveEntries(
+  unit: LessonPackage,
+  subjectId: string,
+  allArchiveEntries: ArchiveEntry[]
+): ArchiveEntry[] {
+  return allArchiveEntries.filter((ar) => {
+    if (ar.lessonSnapshot?.id === unit.id) return true;
+    if (
+      ar.subjectId === subjectId &&
+      (ar.unitOrReportName.includes(unit.titleAr) ||
+        ar.unitOrReportName.includes(unit.titleEn) ||
+        (unit.unitNumber === 1 &&
+          (ar.itemType === "raw_source" || ar.itemType === "collective_errors")))
+    ) {
+      return true;
+    }
+    return false;
+  });
+}
+
 interface StaffViewsProps {
   tab: StaffTab;
   state: EnglishLabState;
@@ -79,6 +108,7 @@ interface StaffViewsProps {
   onPreviewLesson: (lesson: LessonPackage) => void;
   onToggleLessonHidden?: (lessonId: string) => void;
   onUpdateLesson?: (lesson: LessonPackage) => void;
+  onApproveLesson?: (lessonId: string) => void;
   onAddSubject: (subject: Subject) => void;
   onDeleteSubject: (subjectId: string) => void;
   onUpdateSubject?: (subject: Subject) => void;
@@ -119,6 +149,7 @@ export const StaffViews: React.FC<StaffViewsProps> = ({
   onPreviewLesson,
   onToggleLessonHidden,
   onUpdateLesson,
+  onApproveLesson,
   onAddSubject,
   onDeleteSubject,
   onUpdateSubject,
@@ -146,11 +177,13 @@ export const StaffViews: React.FC<StaffViewsProps> = ({
   const [analyticsSubTab, setAnalyticsSubTab] = useState<"overview" | "errors" | "students">("overview");
   const [manageSubTab, setManageSubTab] = useState<"subjects_doctors" | "codes" | "roster">("subjects_doctors");
 
-  // Doctor Top Subject Selector
+  // Doctor / Analytics Top Subject Selector
   const [selectedStaffSubjectId, setSelectedStaffSubjectId] = useState<string>("all");
+  const [selectedMySubjectId, setSelectedMySubjectId] = useState<string>("all");
 
-  // My Subject view state & inline lesson/story editing
+  // My Subject & Unit Archive view state
   const [expandedMySubId, setExpandedMySubId] = useState<string | null>(null);
+  const [expandedUnitArchiveId, setExpandedUnitArchiveId] = useState<string | null>(null);
   const [editingLessonId, setEditingLessonId] = useState<string | null>(null);
   const [editLessonTitleAr, setEditLessonTitleAr] = useState("");
   const [editLessonPassage, setEditLessonPassage] = useState("");
@@ -225,16 +258,27 @@ export const StaffViews: React.FC<StaffViewsProps> = ({
     return state.accounts.filter((a) => a.role === "student");
   }, [state.accounts]);
 
-  // Subjects visible per role
-  const visibleSubjects = useMemo(() => {
-    if (isAdmin || isHead) return state.subjects;
+  // Strictly subjects personally taught by this user (Head only sees what Head teaches in مادتي)
+  const myTeachingSubjects = useMemo(() => {
     return state.subjects.filter(
       (s) =>
         s.doctorCode === user.code ||
         s.doctorNameAr === user.nameAr ||
         (user.assignedSubjectIds && user.assignedSubjectIds.includes(s.id))
     );
-  }, [state.subjects, user, isAdmin, isHead]);
+  }, [state.subjects, user]);
+
+  const filteredMySubjects = useMemo(() => {
+    if (selectedMySubjectId === "all") return myTeachingSubjects;
+    const found = myTeachingSubjects.find((s) => s.id === selectedMySubjectId);
+    return found ? [found] : myTeachingSubjects;
+  }, [myTeachingSubjects, selectedMySubjectId]);
+
+  // Analytics & Department scope subjects (Head/Admin inspect whole dept; Doctor inspects own)
+  const visibleSubjects = useMemo(() => {
+    if (isAdmin || isHead) return state.subjects;
+    return myTeachingSubjects;
+  }, [state.subjects, myTeachingSubjects, isAdmin, isHead]);
 
   const activeStaffSubject = useMemo(
     () =>
@@ -509,20 +553,20 @@ export const StaffViews: React.FC<StaffViewsProps> = ({
   };
 
   return (
-    <div className="space-y-5">
-      {/* ================= TAB: MY SUBJECT (مادتي — للدكتور ورئيس القسم) ================= */}
+    <div className="space-y-5 w-full max-w-full min-w-0">
+      {/* ================= TAB: MY SUBJECT (مادتي — للمواد التي يدرّسها المستخدم فقط) ================= */}
       {tab === "my_subject" && !isAdmin && (
-        <div className="space-y-4">
-          <div className="rounded-2xl border border-slate-200 bg-white p-5 space-y-4">
+        <div className="space-y-4 w-full max-w-full min-w-0">
+          <div className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 space-y-4 min-w-0">
             <div className="flex flex-wrap items-center justify-between gap-3">
-              <div>
+              <div className="min-w-0">
                 <h2 className="text-xl font-bold text-[#0F294A] flex items-center gap-2">
-                  <BookOpen className="w-5 h-5 text-emerald-700" />
+                  <BookOpen className="w-5 h-5 text-emerald-700 shrink-0" />
                   مادتي
                 </h2>
                 <p className="text-xs text-slate-500 mt-0.5">
                   {isHead
-                    ? "المقررات والوحدات والقصص المنشورة في القسم"
+                    ? "المواد التي تدرّسها أنت فقط، ووحداتها وقصصها وتعديلاتها"
                     : "المواد المسندة إليك والوحدات والقصص والملفات الخاصة بها"}
                 </p>
               </div>
@@ -530,7 +574,7 @@ export const StaffViews: React.FC<StaffViewsProps> = ({
                 <button
                   type="button"
                   onClick={() => onChangeTab("converter")}
-                  className="min-h-[40px] px-4 py-2 rounded-xl bg-emerald-700 text-white text-xs font-bold hover:bg-emerald-800 flex items-center gap-1.5"
+                  className="min-h-[40px] px-4 py-2 rounded-xl bg-emerald-700 text-white text-xs font-bold hover:bg-emerald-800 flex items-center gap-1.5 shrink-0"
                 >
                   <Upload className="w-4 h-4" />
                   رفع مادتي
@@ -538,17 +582,17 @@ export const StaffViews: React.FC<StaffViewsProps> = ({
               )}
             </div>
 
-            {/* Top Subject Selector (when Doctor/Head has 1+ subjects) */}
-            {visibleSubjects.length > 0 && (
+            {/* Top Subject Selector (when Doctor/Head teaches 1+ subjects) */}
+            {myTeachingSubjects.length > 0 && (
               <div className="pt-3 border-t border-slate-100 flex flex-wrap items-center gap-2">
                 <span className="text-xs font-bold text-[#0F294A]">اختيار المادة:</span>
                 <select
-                  value={selectedStaffSubjectId}
-                  onChange={(e) => setSelectedStaffSubjectId(e.target.value)}
-                  className="px-3.5 py-2 rounded-xl border border-slate-300 bg-slate-50 text-xs font-bold text-slate-900"
+                  value={selectedMySubjectId}
+                  onChange={(e) => setSelectedMySubjectId(e.target.value)}
+                  className="w-full sm:w-auto max-w-full px-3.5 py-2 rounded-xl border border-slate-300 bg-slate-50 text-xs font-bold text-slate-900"
                 >
-                  <option value="all">جميع المواد المسندة ({visibleSubjects.length})</option>
-                  {visibleSubjects.map((s) => (
+                  <option value="all">جميع موادي ({myTeachingSubjects.length})</option>
+                  {myTeachingSubjects.map((s) => (
                     <option key={s.id} value={s.id}>
                       {s.nameAr} — {YEAR_LABELS[s.year]} ({SEMESTER_LABELS[s.semester]})
                     </option>
@@ -558,38 +602,50 @@ export const StaffViews: React.FC<StaffViewsProps> = ({
             )}
           </div>
 
-          <div className="space-y-3">
-            {filteredStaffSubjects.length === 0 ? (
-              <div className="rounded-2xl border border-slate-200 bg-white p-6 text-center text-xs text-slate-500">
-                لم تُسند إليك مواد بعد. تواصل مع رئيس القسم لتعيين مادتك.
+          <div className="space-y-3 min-w-0">
+            {filteredMySubjects.length === 0 ? (
+              <div className="rounded-2xl border border-slate-200 bg-white p-6 text-center text-xs text-slate-600 space-y-2">
+                <div className="font-bold text-[#0F294A]">
+                  {isHead
+                    ? "لا توجد مواد مسندة لتدريسها حالياً"
+                    : "لم تُسند إليك مواد بعد"}
+                </div>
+                <p className="text-slate-500">
+                  {isHead
+                    ? "تظهر هنا المواد التي تدرّسها أنت فقط. يمكنك إسناد مادة لنفسك من شؤون القسم ← المواد والدكاترة، بينما تظهر جميع مواد القسم في شؤون القسم للاطلاع والاعتماد."
+                    : "تواصل مع رئيس القسم لتعيين مادتك."}
+                </p>
               </div>
             ) : (
-              filteredStaffSubjects.map((sub) => {
+              filteredMySubjects.map((sub) => {
                 const subLessons = state.lessons.filter(
                   (l) => l.kind === "curriculum" && l.subjectId === sub.id
                 );
                 const subStories = state.lessons.filter(
                   (l) => l.kind === "story" && l.subjectId === sub.id
                 );
-                const subArchive = state.archiveEntries.filter(
-                  (a) => a.subjectId === sub.id
-                );
                 const isOpen =
-                  expandedMySubId === sub.id || filteredStaffSubjects.length === 1;
+                  expandedMySubId === sub.id || filteredMySubjects.length === 1;
+                const demoSub = isDemoSubject(sub);
 
                 return (
                   <div
                     key={sub.id}
-                    className="rounded-2xl border border-slate-200 bg-white p-4 space-y-3"
+                    className="rounded-2xl border border-slate-200 bg-white p-4 space-y-3 min-w-0"
                   >
                     <button
                       type="button"
                       onClick={() => setExpandedMySubId(isOpen ? null : sub.id)}
-                      className="w-full flex items-center justify-between text-right gap-3"
+                      className="w-full flex items-center justify-between text-right gap-3 min-w-0"
                     >
-                      <div className="min-w-0">
-                        <div className="text-sm font-bold text-slate-900 truncate">
-                          {sub.nameAr} ({sub.nameEn})
+                      <div className="min-w-0 flex-1">
+                        <div className="text-sm font-bold text-slate-900 flex flex-wrap items-center gap-1.5">
+                          <span className="truncate">{sub.nameAr} ({sub.nameEn})</span>
+                          {demoSub && (
+                            <span className="px-2 py-0.5 rounded-md bg-amber-100 text-amber-900 text-[10px] font-bold shrink-0">
+                              بيانات تجريبية
+                            </span>
+                          )}
                         </div>
                         <div className="text-xs text-slate-500 mt-0.5">
                           {YEAR_LABELS[sub.year]} · {SEMESTER_LABELS[sub.semester]}
@@ -614,30 +670,44 @@ export const StaffViews: React.FC<StaffViewsProps> = ({
                     </button>
 
                     {isOpen && (
-                      <div className="pt-3 border-t border-slate-100 space-y-4">
+                      <div className="pt-3 border-t border-slate-100 space-y-4 min-w-0">
                         {/* Published Units */}
                         {subLessons.length > 0 ? (
                           <div className="space-y-2">
-                            <div className="text-xs font-bold text-[#0F294A]">الوحدات المنشورة:</div>
+                            <div className="text-xs font-bold text-[#0F294A]">وحدات المادة:</div>
                             <div className="space-y-2.5">
                               {subLessons.map((les) => {
                                 const isEditingThis = editingLessonId === les.id;
                                 const isScheduledFuture =
                                   Boolean(les.scheduledPublishAt) &&
                                   new Date(les.scheduledPublishAt!).getTime() > Date.now();
+                                const unitArchive = getUnitArchiveEntries(
+                                  les,
+                                  sub.id,
+                                  state.archiveEntries
+                                );
+                                const archiveKey = `my-${les.id}`;
+                                const isArchiveOpen = expandedUnitArchiveId === archiveKey;
+                                const demoUnit = isDemoLesson(les);
+                                const statusLabel = getLessonStatusLabelAr(les);
                                 return (
                                   <div
                                     key={les.id}
-                                    className={`p-3.5 rounded-xl border space-y-2.5 text-xs ${
+                                    className={`p-3.5 rounded-xl border space-y-2.5 text-xs min-w-0 ${
                                       les.hiddenByStaff
                                         ? "border-amber-300 bg-amber-50/40"
                                         : "border-slate-200 bg-slate-50"
                                     }`}
                                   >
-                                    <div className="flex flex-wrap items-center justify-between gap-2">
-                                      <div className="min-w-0">
-                                        <div className="font-bold text-slate-900 flex flex-wrap items-center gap-2">
+                                    <div className="flex flex-wrap items-start justify-between gap-2 min-w-0">
+                                      <div className="min-w-0 flex-1 space-y-1">
+                                        <div className="font-bold text-slate-900 flex flex-wrap items-center gap-1.5">
                                           <span>{les.titleAr}</span>
+                                          {demoUnit && (
+                                            <span className="px-2 py-0.5 rounded bg-amber-100 text-amber-900 text-[10px] font-bold">
+                                              بيانات تجريبية
+                                            </span>
+                                          )}
                                           {les.hiddenByStaff && (
                                             <span className="px-2 py-0.5 rounded bg-amber-100 text-amber-900 text-[10px] font-bold">
                                               درس مخفي عن الطلاب
@@ -652,6 +722,31 @@ export const StaffViews: React.FC<StaffViewsProps> = ({
                                         </div>
                                         <div className="text-[11px] text-slate-500 font-en truncate">
                                           {les.titleEn}
+                                        </div>
+                                        <div className="text-[11px] text-slate-600 font-semibold flex flex-wrap items-center gap-x-1.5 gap-y-0.5 pt-0.5">
+                                          <span>رفعها: {les.authorNameAr || "غير محدد"}</span>
+                                          <span>·</span>
+                                          <span>
+                                            بتاريخ:{" "}
+                                            <span className="font-mono-num">
+                                              {les.publishedAt || "—"}
+                                            </span>
+                                          </span>
+                                          <span>·</span>
+                                          <span>
+                                            الحالة:{" "}
+                                            <span
+                                              className={`font-bold ${
+                                                statusLabel === "منشورة"
+                                                  ? "text-emerald-700"
+                                                  : statusLabel === "بانتظار الاعتماد"
+                                                  ? "text-amber-700"
+                                                  : "text-slate-700"
+                                              }`}
+                                            >
+                                              {statusLabel}
+                                            </span>
+                                          </span>
                                         </div>
                                       </div>
 
@@ -793,6 +888,57 @@ export const StaffViews: React.FC<StaffViewsProps> = ({
                                         </div>
                                       );
                                     })()}
+
+                                    {/* Per-Unit Monthly Archive inside the Unit Card */}
+                                    <div className="pt-2 border-t border-slate-200/70">
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          setExpandedUnitArchiveId(isArchiveOpen ? null : archiveKey)
+                                        }
+                                        className="w-full flex items-center justify-between text-[11px] font-bold text-[#0F294A] hover:underline"
+                                      >
+                                        <span className="flex items-center gap-1.5">
+                                          <Archive className="w-3.5 h-3.5 text-emerald-700" />
+                                          الأرشيف الشهري للوحدة ({unitArchive.length})
+                                        </span>
+                                        {isArchiveOpen ? (
+                                          <ChevronUp className="w-3.5 h-3.5 text-slate-400" />
+                                        ) : (
+                                          <ChevronDown className="w-3.5 h-3.5 text-slate-400" />
+                                        )}
+                                      </button>
+                                      {isArchiveOpen && (
+                                        <div className="mt-2 space-y-1.5">
+                                          {unitArchive.length === 0 ? (
+                                            <div className="text-[11px] text-slate-500 bg-white px-3 py-2 rounded-lg border border-slate-200">
+                                              لا توجد ملفات أرشيف شهرية مرتبطة بهذه الوحدة بعد.
+                                            </div>
+                                          ) : (
+                                            unitArchive.map((ar) => (
+                                              <div
+                                                key={ar.id}
+                                                className="text-[11px] text-slate-700 flex items-center justify-between gap-2 bg-white px-3 py-2 rounded-lg border border-slate-200 min-w-0"
+                                              >
+                                                <div className="flex items-center gap-1.5 min-w-0">
+                                                  <span className="truncate font-semibold">
+                                                    {ar.unitOrReportName}
+                                                  </span>
+                                                  {isDemoArchiveEntry(ar) && (
+                                                    <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 text-[9px] font-bold shrink-0">
+                                                      بيانات تجريبية
+                                                    </span>
+                                                  )}
+                                                </div>
+                                                <span className="text-[10px] text-slate-500 shrink-0">
+                                                  {ar.monthLabelAr}
+                                                </span>
+                                              </div>
+                                            ))
+                                          )}
+                                        </div>
+                                      )}
+                                    </div>
                                   </div>
                                 );
                               })}
@@ -823,6 +969,11 @@ export const StaffViews: React.FC<StaffViewsProps> = ({
                                       <div className="min-w-0">
                                         <div className="font-bold text-slate-900 flex flex-wrap items-center gap-2">
                                           <span>{st.titleAr}</span>
+                                          {isDemoLesson(st) && (
+                                            <span className="px-2 py-0.5 rounded bg-amber-100 text-amber-900 text-[10px] font-bold">
+                                              بيانات تجريبية
+                                            </span>
+                                          )}
                                           <span
                                             className={`px-2 py-0.5 rounded text-[10px] font-bold ${
                                               st.storyGraded
@@ -956,27 +1107,6 @@ export const StaffViews: React.FC<StaffViewsProps> = ({
                             </div>
                           </div>
                         )}
-
-                        {subArchive.length > 0 && (
-                          <div className="space-y-1.5 pt-2 border-t border-slate-100">
-                            <div className="text-xs font-bold text-slate-700">
-                              ملفات الأرشيف الشهري ({subArchive.length}):
-                            </div>
-                            <div className="space-y-1">
-                              {subArchive.slice(0, 4).map((ar) => (
-                                <div
-                                  key={ar.id}
-                                  className="text-xs text-slate-600 flex items-center justify-between bg-slate-50 px-3 py-2 rounded-lg"
-                                >
-                                  <span className="truncate font-semibold">{ar.unitOrReportName}</span>
-                                  <span className="text-[11px] text-slate-400 shrink-0">
-                                    {ar.monthLabelAr}
-                                  </span>
-                                </div>
-                              ))}
-                            </div>
-                          </div>
-                        )}
                       </div>
                     )}
                   </div>
@@ -989,28 +1119,39 @@ export const StaffViews: React.FC<StaffViewsProps> = ({
 
       {/* ================= TAB: UPLOAD COURSE (رفع مادتي) ================= */}
       {tab === "converter" && !isAdmin && (
-        <CourseConverterPanel
-          user={user}
-          subjects={visibleSubjects}
-          isOnline={isOnline}
-          geminiRemaining={geminiRemaining}
-          geminiCache={state.geminiCache}
-          onConsumeGeminiQuota={onConsumeGeminiQuota}
-          onSaveRawToArchive={onSaveRawToArchive}
-          onPublishLesson={onPublishLesson}
-          onPreviewLesson={onPreviewLesson}
-        />
+        <div className="space-y-4 w-full max-w-full min-w-0">
+          {onChangeTab && (
+            <button
+              type="button"
+              onClick={() => onChangeTab("my_subject")}
+              className="px-3.5 py-2 rounded-xl border border-slate-300 bg-white text-xs font-bold text-[#0F294A] hover:bg-slate-50 inline-flex items-center gap-1.5"
+            >
+              ← العودة إلى مادتي
+            </button>
+          )}
+          <CourseConverterPanel
+            user={user}
+            subjects={myTeachingSubjects}
+            isOnline={isOnline}
+            geminiRemaining={geminiRemaining}
+            geminiCache={state.geminiCache}
+            onConsumeGeminiQuota={onConsumeGeminiQuota}
+            onSaveRawToArchive={onSaveRawToArchive}
+            onPublishLesson={onPublishLesson}
+            onPreviewLesson={onPreviewLesson}
+          />
+        </div>
       )}
 
       {/* ================= TAB: ANALYTICS (متابعة طلابي / الاطلاع للأدمن) ================= */}
       {tab === "analytics" && (
-        <div className="space-y-5">
+        <div className="space-y-5 w-full max-w-full min-w-0">
           {/* Top Summary Card */}
-          <div className="rounded-2xl border border-slate-200 bg-white p-5 space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div>
+          <div className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 space-y-4 min-w-0">
+            <div className="flex flex-wrap items-center justify-between gap-3 min-w-0">
+              <div className="min-w-0">
                 <h2 className="text-xl font-bold text-[#0F294A] flex items-center gap-2">
-                  <BarChart3 className="w-5 h-5 text-emerald-700" />
+                  <BarChart3 className="w-5 h-5 text-emerald-700 shrink-0" />
                   {isAdmin ? "الاطلاع" : "متابعة طلابي"}
                 </h2>
                 <p className="text-xs text-slate-500 mt-0.5">
@@ -1023,14 +1164,18 @@ export const StaffViews: React.FC<StaffViewsProps> = ({
               </div>
 
               {/* Filters & Top Subject Selector */}
-              <div className="flex flex-wrap items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto min-w-0">
                 {visibleSubjects.length > 0 && !isAdmin && (
                   <select
                     value={selectedStaffSubjectId}
                     onChange={(e) => setSelectedStaffSubjectId(e.target.value)}
-                    className="px-3 py-2 rounded-xl border border-slate-300 text-xs bg-slate-50 font-bold text-[#0F294A]"
+                    className="max-w-full px-3 py-2 rounded-xl border border-slate-300 text-xs bg-slate-50 font-bold text-[#0F294A]"
                   >
-                    <option value="all">كل موادي ({visibleSubjects.length})</option>
+                    <option value="all">
+                      {isHead
+                        ? `كل مواد القسم (${visibleSubjects.length})`
+                        : `كل موادي (${visibleSubjects.length})`}
+                    </option>
                     {visibleSubjects.map((s) => (
                       <option key={s.id} value={s.id}>
                         {s.nameAr}
@@ -1043,7 +1188,7 @@ export const StaffViews: React.FC<StaffViewsProps> = ({
                   <select
                     value={filterYear}
                     onChange={(e) => setFilterYear(e.target.value)}
-                    className="px-3 py-2 rounded-xl border border-slate-200 text-xs bg-slate-50 font-semibold"
+                    className="max-w-full px-3 py-2 rounded-xl border border-slate-200 text-xs bg-slate-50 font-semibold"
                   >
                     <option value="all">كل السنوات</option>
                     <option value="1">سنة أولى</option>
@@ -1056,7 +1201,7 @@ export const StaffViews: React.FC<StaffViewsProps> = ({
                 <select
                   value={filterSemester}
                   onChange={(e) => setFilterSemester(e.target.value)}
-                  className="px-3 py-2 rounded-xl border border-slate-200 text-xs bg-slate-50 font-semibold"
+                  className="max-w-full px-3 py-2 rounded-xl border border-slate-200 text-xs bg-slate-50 font-semibold"
                 >
                   <option value="all">كل الفصول</option>
                   <option value="1">فصل أول</option>
@@ -1096,7 +1241,7 @@ export const StaffViews: React.FC<StaffViewsProps> = ({
 
           {/* Sub-section 1: Overview */}
           {analyticsSubTab === "overview" && (
-            <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
+            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-2.5 sm:gap-3 min-w-0">
               {[
                 { label: "متوسط الإكمال", val: `${cohortAverages.completion}%` },
                 { label: "الدرجة الكلية", val: `${cohortAverages.score}%` },
@@ -1104,9 +1249,9 @@ export const StaffViews: React.FC<StaffViewsProps> = ({
                 { label: "الحوار التفاعلي", val: `${cohortAverages.dialogue}%` },
                 { label: "التلخيص الكتابي", val: `${cohortAverages.summary}%` },
               ].map((kpi) => (
-                <div key={kpi.label} className="p-4 rounded-2xl border border-slate-200 bg-white">
-                  <div className="text-[11px] text-slate-500 font-semibold">{kpi.label}</div>
-                  <div className="font-mono-num text-2xl font-extrabold text-[#0F294A] mt-1.5">
+                <div key={kpi.label} className="p-3.5 sm:p-4 rounded-2xl border border-slate-200 bg-white min-w-0">
+                  <div className="text-[11px] text-slate-500 font-semibold truncate">{kpi.label}</div>
+                  <div className="font-mono-num text-xl sm:text-2xl font-extrabold text-[#0F294A] mt-1.5">
                     {kpi.val}
                   </div>
                 </div>
@@ -1116,7 +1261,7 @@ export const StaffViews: React.FC<StaffViewsProps> = ({
 
           {/* Sub-section 2: Cohort Errors */}
           {analyticsSubTab === "errors" && (
-            <div className="rounded-2xl border border-slate-200 bg-white p-5 space-y-4">
+            <div className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 space-y-4 min-w-0">
               <h3 className="text-base font-bold text-[#0F294A]">
                 أكثر الأخطاء تكراراً في الدفعة
               </h3>
@@ -1127,7 +1272,7 @@ export const StaffViews: React.FC<StaffViewsProps> = ({
                   {top3CollectiveErrors.map((err, i) => (
                     <div
                       key={err.title}
-                      className="p-4 rounded-xl border border-slate-200 bg-slate-50 space-y-1.5"
+                      className="p-4 rounded-xl border border-slate-200 bg-slate-50 space-y-1.5 min-w-0"
                     >
                       <div className="text-xs text-slate-500 flex justify-between font-bold">
                         <span className="text-[#0F294A]">الخطأ #{i + 1}</span>
@@ -1141,10 +1286,10 @@ export const StaffViews: React.FC<StaffViewsProps> = ({
             </div>
           )}
 
-          {/* Sub-section 3: Students (Cards on Mobile, Clean Table on Desktop) */}
+          {/* Sub-section 3: Students (1-Line Compact Cards on Mobile, Clean Table on Desktop) */}
           {analyticsSubTab === "students" && (
-            <div className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 space-y-4">
-              <div className="flex items-center justify-between gap-2">
+            <div className="rounded-2xl border border-slate-200 bg-white p-3.5 sm:p-5 space-y-4 min-w-0">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <h3 className="text-base font-bold text-[#0F294A]">الطلاب</h3>
                 {!isAdmin && (
                   <button
@@ -1157,70 +1302,99 @@ export const StaffViews: React.FC<StaffViewsProps> = ({
                 )}
               </div>
 
-              {/* Mobile View: Card layout strictly inside 390px viewport (NO horizontal scroll) */}
-              <div className="block sm:hidden space-y-3">
+              {/* Mobile View: 1-line compact summary per student, taps open 7-skill card */}
+              <div className="block sm:hidden space-y-2 min-w-0">
                 {visibleCohort.map((st) => {
                   const prof =
                     state.studentProfiles?.[st.code] || computeProfileFromCohortSummary(st);
+                  const isExpanded = expandedStudentSkillCode === st.code;
+                  const demoStu = isDemoStudent(st);
                   return (
                     <div
                       key={st.code}
-                      className="p-4 rounded-xl border border-slate-200 bg-slate-50/70 space-y-2.5 text-right"
+                      className="rounded-xl border border-slate-200 bg-slate-50/70 text-right min-w-0 overflow-hidden"
                     >
-                      <div className="flex items-start justify-between gap-2">
-                        <div className="min-w-0">
-                          <div className="text-sm font-bold text-slate-900 truncate">{st.nameAr}</div>
-                          <div className="text-[11px] text-slate-500 mt-0.5">
-                            {YEAR_LABELS[st.year]} · {SEMESTER_LABELS[st.semester]}
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setExpandedStudentSkillCode(isExpanded ? null : st.code)
+                        }
+                        className="w-full p-3 flex items-center justify-between gap-2 text-right min-w-0"
+                      >
+                        <div className="flex items-center gap-1.5 min-w-0 flex-1">
+                          <span className="text-xs font-bold text-slate-900 truncate">
+                            {st.nameAr}
+                          </span>
+                          {demoStu && (
+                            <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 text-[9px] font-bold shrink-0">
+                              تجريبي
+                            </span>
+                          )}
+                        </div>
+                        <div className="flex items-center gap-1.5 shrink-0 text-[11px]">
+                          <span className="px-2 py-0.5 rounded-md bg-[#0F294A] text-white text-[10px] font-bold">
+                            {CEFR_ARABIC_NAMES[st.cefr]}
+                          </span>
+                          <span className="font-mono-num font-extrabold text-emerald-800">
+                            {st.completionPct}%
+                          </span>
+                          {isExpanded ? (
+                            <ChevronUp className="w-4 h-4 text-slate-400" />
+                          ) : (
+                            <ChevronDown className="w-4 h-4 text-slate-400" />
+                          )}
+                        </div>
+                      </button>
+
+                      {isExpanded && (
+                        <div className="px-3 pb-3 pt-2 border-t border-slate-200 space-y-2.5 min-w-0">
+                          <div className="flex flex-wrap items-center justify-between gap-1.5 text-[11px] text-slate-600">
+                            <span>
+                              {YEAR_LABELS[st.year]} · {SEMESTER_LABELS[st.semester]}
+                            </span>
+                            <span className="font-semibold">
+                              الإتقان: {st.masteryCount} وحدات · المعدل:{" "}
+                              <strong className="font-mono-num text-[#0F294A]">{st.avgScore}%</strong>
+                            </span>
+                          </div>
+
+                          {/* 7-Skill Card (1 col on very narrow screens to guarantee zero overflow) */}
+                          <div className="space-y-1.5 min-w-0">
+                            <div className="text-[11px] font-bold text-[#0F294A]">
+                              بطاقة المهارات السبع واتجاه التقدم:
+                            </div>
+                            <div className="grid grid-cols-1 min-[420px]:grid-cols-2 gap-1.5 text-[11px]">
+                              {SEVEN_SKILL_META.map((m) => {
+                                const snap = prof.skills[m.key];
+                                const trendMark =
+                                  snap.trend === "up"
+                                    ? "↑ صعوداً"
+                                    : snap.trend === "down"
+                                    ? "↓ تراجع"
+                                    : "→ ثابت";
+                                const trendColor =
+                                  snap.trend === "up"
+                                    ? "text-emerald-700"
+                                    : snap.trend === "down"
+                                    ? "text-rose-700"
+                                    : "text-slate-500";
+                                return (
+                                  <div
+                                    key={m.key}
+                                    className="p-2 rounded-lg bg-white border border-slate-200 flex items-center justify-between gap-2 min-w-0"
+                                  >
+                                    <span className="font-bold text-slate-700 truncate">{m.labelAr}</span>
+                                    <span className="font-mono-num font-bold text-[#0F294A] shrink-0">
+                                      {snap.score}%{" "}
+                                      <span className={`font-sans ${trendColor}`}>{trendMark}</span>
+                                    </span>
+                                  </div>
+                                );
+                              })}
+                            </div>
                           </div>
                         </div>
-                        <span className="px-2 py-0.5 rounded-md bg-[#0F294A] text-white text-[10px] font-bold shrink-0">
-                          {CEFR_ARABIC_NAMES[st.cefr]}
-                        </span>
-                      </div>
-
-                      <div className="flex items-center justify-between text-xs text-slate-600">
-                        <span className="font-semibold">مستوى الإتقان: {st.masteryCount} وحدات</span>
-                        <span className="font-bold text-emerald-800 font-mono-num">
-                          الإكمال: {st.completionPct}%
-                        </span>
-                      </div>
-
-                      {/* 7-Skill Card for Doctor */}
-                      <div className="pt-2 border-t border-slate-200 space-y-1.5">
-                        <div className="text-[11px] font-bold text-[#0F294A]">
-                          بطاقة المهارات السبع واتجاه التقدم:
-                        </div>
-                        <div className="grid grid-cols-2 gap-1.5 text-[10px]">
-                          {SEVEN_SKILL_META.map((m) => {
-                            const snap = prof.skills[m.key];
-                            const trendMark =
-                              snap.trend === "up"
-                                ? "↑ صعوداً"
-                                : snap.trend === "down"
-                                ? "↓ تراجع"
-                                : "→ ثابت";
-                            const trendColor =
-                              snap.trend === "up"
-                                ? "text-emerald-700"
-                                : snap.trend === "down"
-                                ? "text-rose-700"
-                                : "text-slate-500";
-                            return (
-                              <div
-                                key={m.key}
-                                className="p-2 rounded-lg bg-white border border-slate-200 flex items-center justify-between gap-1"
-                              >
-                                <span className="font-bold text-slate-700">{m.labelAr}</span>
-                                <span className="font-mono-num font-bold text-[#0F294A]">
-                                  {snap.score}%{" "}
-                                  <span className={`font-sans ${trendColor}`}>{trendMark}</span>
-                                </span>
-                              </div>
-                            );
-                          })}
-                        </div>
-                      </div>
+                      )}
                     </div>
                   );
                 })}
@@ -1249,7 +1423,16 @@ export const StaffViews: React.FC<StaffViewsProps> = ({
                       return (
                         <React.Fragment key={st.code}>
                           <tr className="border-b border-slate-100 hover:bg-slate-50">
-                            <td className="py-2.5 px-2 font-bold text-slate-900">{st.nameAr}</td>
+                            <td className="py-2.5 px-2 font-bold text-slate-900">
+                              <div className="flex items-center gap-1.5 flex-wrap">
+                                <span>{st.nameAr}</span>
+                                {isDemoStudent(st) && (
+                                  <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 text-[10px] font-bold">
+                                    بيانات تجريبية
+                                  </span>
+                                )}
+                              </div>
+                            </td>
                             <td className="py-2.5 px-2">{YEAR_LABELS[st.year]}</td>
                             <td className="py-2.5 px-2 font-bold text-[#0F294A]">
                               {CEFR_ARABIC_NAMES[st.cefr]}
@@ -1275,7 +1458,7 @@ export const StaffViews: React.FC<StaffViewsProps> = ({
                           {isExpanded && (
                             <tr className="bg-slate-50/70">
                               <td colSpan={8} className="p-3">
-                                <div className="grid grid-cols-7 gap-2 text-center">
+                                <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-7 gap-2 text-center">
                                   {SEVEN_SKILL_META.map((m) => {
                                     const snap = prof.skills[m.key];
                                     const trendLabel =
@@ -1363,21 +1546,21 @@ export const StaffViews: React.FC<StaffViewsProps> = ({
 
       {/* ================= TAB: DEPARTMENT AFFAIRS (شؤون القسم — لرئيس القسم وحده) ================= */}
       {tab === "manage" && isHead && (
-        <div className="space-y-5">
+        <div className="space-y-5 w-full max-w-full min-w-0">
           {/* Top Navigation for Head of Department */}
-          <div className="rounded-2xl border border-slate-200 bg-white p-5 space-y-4">
+          <div className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 space-y-4 min-w-0">
             <div>
               <h2 className="text-xl font-bold text-[#0F294A] flex items-center gap-2">
-                <ShieldCheck className="w-5 h-5 text-emerald-700" />
+                <ShieldCheck className="w-5 h-5 text-emerald-700 shrink-0" />
                 شؤون القسم
               </h2>
               <p className="text-xs text-slate-500 mt-0.5">
-                إدارة المواد والدكاترة وأكواد الطلاب والدكاترة ورفع كشوف الدفعات.
+                إدارة المواد والدكاترة واعتماد الوحدات وإصدار الأكواد ورفع كشوف الدفعات.
               </p>
             </div>
 
             {/* 3 Exact Segmented Sub-tabs: المواد والدكاترة / أكواد الطلاب / كشف الطلاب */}
-            <div className="grid grid-cols-3 gap-2 pt-2 border-t border-slate-100">
+            <div className="grid grid-cols-3 gap-1.5 sm:gap-2 pt-2 border-t border-slate-100">
               {[
                 { id: "subjects_doctors" as const, label: "المواد والدكاترة" },
                 { id: "codes" as const, label: `أكواد الطلاب (${studentAccounts.length})` },
@@ -1465,43 +1648,62 @@ export const StaffViews: React.FC<StaffViewsProps> = ({
               </form>
 
               {/* Compact Collapsible Subject Cards */}
-              <div className="space-y-2.5">
+              <div className="space-y-2.5 min-w-0">
                 <div className="text-xs font-bold text-slate-700 px-1">
-                  المواد الدراسية ({state.subjects.length}) — اضغط على أي مادة للتعديل أو تعيين الدكتور:
+                  مواد القسم ({state.subjects.length}) — للاطلاع والاعتماد وتعيين الدكاترة:
                 </div>
                 {state.subjects.map((sub) => {
                   const isExpanded = expandedManageSubId === sub.id;
                   const isEditing = editingSubjectId === sub.id;
+                  const demoSub = isDemoSubject(sub);
+                  const subLessons = state.lessons.filter(
+                    (l) => l.kind === "curriculum" && l.subjectId === sub.id
+                  );
+                  const subStories = state.lessons.filter(
+                    (l) => l.kind === "story" && l.subjectId === sub.id
+                  );
                   return (
                     <div
                       key={sub.id}
-                      className="rounded-2xl border border-slate-200 bg-white p-4 transition-all"
+                      className="rounded-2xl border border-slate-200 bg-white p-3.5 sm:p-4 transition-all min-w-0"
                     >
                       <button
                         type="button"
                         onClick={() => setExpandedManageSubId(isExpanded ? null : sub.id)}
-                        className="w-full flex items-center justify-between text-right gap-3"
+                        className="w-full flex items-center justify-between text-right gap-2 min-w-0"
                       >
-                        <div className="min-w-0">
-                          <div className="text-sm font-bold text-slate-900 truncate">
-                            {sub.nameAr} ({sub.nameEn})
+                        <div className="min-w-0 flex-1">
+                          <div className="text-sm font-bold text-slate-900 flex flex-wrap items-center gap-1.5">
+                            <span className="truncate">{sub.nameAr} ({sub.nameEn})</span>
+                            {demoSub && (
+                              <span className="px-2 py-0.5 rounded bg-amber-100 text-amber-900 text-[10px] font-bold shrink-0">
+                                بيانات تجريبية
+                              </span>
+                            )}
                           </div>
-                          <div className="text-xs text-slate-500 mt-0.5">
-                            {YEAR_LABELS[sub.year]} · {SEMESTER_LABELS[sub.semester]} · {sub.doctorNameAr}
+                          <div className="text-xs text-slate-500 mt-0.5 truncate">
+                            {YEAR_LABELS[sub.year]} · {SEMESTER_LABELS[sub.semester]} · {sub.doctorNameAr || "غير معيّن"}
                           </div>
                         </div>
-                        {isExpanded ? (
-                          <ChevronUp className="w-4 h-4 text-slate-400 shrink-0" />
-                        ) : (
-                          <ChevronDown className="w-4 h-4 text-slate-400 shrink-0" />
-                        )}
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          {subLessons.length > 0 && (
+                            <span className="px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 text-[11px] font-bold">
+                              {subLessons.length} وحدة
+                            </span>
+                          )}
+                          {isExpanded ? (
+                            <ChevronUp className="w-4 h-4 text-slate-400" />
+                          ) : (
+                            <ChevronDown className="w-4 h-4 text-slate-400" />
+                          )}
+                        </div>
                       </button>
 
                       {isExpanded && (
-                        <div className="mt-4 pt-3 border-t border-slate-100 space-y-3 text-xs">
+                        <div className="mt-4 pt-3 border-t border-slate-100 space-y-3 text-xs min-w-0">
                           {/* Doctor Re-assignment */}
-                          <div className="flex flex-wrap items-center justify-between gap-2">
-                            <div className="flex items-center gap-2">
+                          <div className="flex flex-wrap items-center justify-between gap-2 min-w-0">
+                            <div className="flex flex-wrap items-center gap-2 min-w-0">
                               <span className="font-semibold text-slate-700">تعيين أستاذ المادة:</span>
                               <select
                                 value={sub.doctorCode}
@@ -1515,8 +1717,9 @@ export const StaffViews: React.FC<StaffViewsProps> = ({
                                     });
                                   }
                                 }}
-                                className="px-3 py-1.5 rounded-lg border border-slate-300 bg-slate-50 font-bold"
+                                className="max-w-full px-3 py-1.5 rounded-lg border border-slate-300 bg-slate-50 font-bold"
                               >
+                                <option value="">غير معيّن</option>
                                 {doctorAccounts.map((d) => (
                                   <option key={d.code} value={d.code}>
                                     {d.nameAr}
@@ -1525,7 +1728,7 @@ export const StaffViews: React.FC<StaffViewsProps> = ({
                               </select>
                             </div>
 
-                            <div className="flex items-center gap-2">
+                            <div className="flex flex-wrap items-center gap-2">
                               <button
                                 type="button"
                                 onClick={() => {
@@ -1542,7 +1745,7 @@ export const StaffViews: React.FC<StaffViewsProps> = ({
                                 className="px-3 py-1.5 rounded-lg border border-slate-200 text-slate-700 font-semibold hover:bg-slate-50 flex items-center gap-1"
                               >
                                 <Edit3 className="w-3.5 h-3.5" />
-                                {isEditing ? "إلغاء" : "تعديل"}
+                                {isEditing ? "إلغاء" : "تعديل بيانات المادة"}
                               </button>
                               <button
                                 type="button"
@@ -1598,6 +1801,185 @@ export const StaffViews: React.FC<StaffViewsProps> = ({
                               </button>
                             </div>
                           )}
+
+                          {/* Head Inspection & Approval Only (NO unit edit or hide buttons) */}
+                          <div className="pt-2 border-t border-slate-100 space-y-2 min-w-0">
+                            <div className="text-xs font-bold text-[#0F294A]">
+                              وحدات المادة (للاطلاع والاعتماد فقط — التعديل لصاحب المادة):
+                            </div>
+                            {subLessons.length === 0 ? (
+                              <div className="text-slate-500 text-[11px]">
+                                لا توجد وحدات مرفوعة في هذه المادة بعد.
+                              </div>
+                            ) : (
+                              <div className="space-y-2">
+                                {subLessons.map((les) => {
+                                  const statusLabel = getLessonStatusLabelAr(les);
+                                  const unitArchive = getUnitArchiveEntries(
+                                    les,
+                                    sub.id,
+                                    state.archiveEntries
+                                  );
+                                  const archiveKey = `manage-${les.id}`;
+                                  const isArchiveOpen = expandedUnitArchiveId === archiveKey;
+                                  return (
+                                    <div
+                                      key={les.id}
+                                      className="p-3 rounded-xl border border-slate-200 bg-slate-50 space-y-2 min-w-0"
+                                    >
+                                      <div className="flex flex-wrap items-start justify-between gap-2 min-w-0">
+                                        <div className="min-w-0 flex-1 space-y-1">
+                                          <div className="font-bold text-slate-900 flex flex-wrap items-center gap-1.5">
+                                            <span>{les.titleAr}</span>
+                                            {isDemoLesson(les) && (
+                                              <span className="px-2 py-0.5 rounded bg-amber-100 text-amber-900 text-[10px] font-bold">
+                                                بيانات تجريبية
+                                              </span>
+                                            )}
+                                            {les.hiddenByStaff && (
+                                              <span className="px-2 py-0.5 rounded bg-amber-100 text-amber-900 text-[10px] font-bold">
+                                                مخفي بواسطة الدكتور
+                                              </span>
+                                            )}
+                                          </div>
+                                          <div className="text-[11px] text-slate-600 font-semibold flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
+                                            <span>رفعها: {les.authorNameAr || "غير محدد"}</span>
+                                            <span>·</span>
+                                            <span>
+                                              بتاريخ:{" "}
+                                              <span className="font-mono-num">
+                                                {les.publishedAt || "—"}
+                                              </span>
+                                            </span>
+                                            <span>·</span>
+                                            <span>
+                                              الحالة:{" "}
+                                              <span
+                                                className={`font-bold ${
+                                                  statusLabel === "منشورة"
+                                                    ? "text-emerald-700"
+                                                    : statusLabel === "بانتظار الاعتماد"
+                                                    ? "text-amber-700"
+                                                    : "text-slate-700"
+                                                }`}
+                                              >
+                                                {statusLabel}
+                                              </span>
+                                            </span>
+                                          </div>
+                                        </div>
+
+                                        <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                                          {onApproveLesson && les.approvalStatus !== "published" && (
+                                            <button
+                                              type="button"
+                                              onClick={() => onApproveLesson(les.id)}
+                                              className="px-3 py-1.5 rounded-lg bg-emerald-700 text-white font-bold flex items-center gap-1"
+                                            >
+                                              <CheckCircle2 className="w-3.5 h-3.5" />
+                                              اعتماد الوحدة
+                                            </button>
+                                          )}
+                                          <button
+                                            type="button"
+                                            onClick={() => onPreviewLesson(les)}
+                                            className="px-3 py-1.5 rounded-lg bg-[#0F294A] text-white font-semibold flex items-center gap-1"
+                                          >
+                                            <Eye className="w-3.5 h-3.5" />
+                                            معاينة
+                                          </button>
+                                        </div>
+                                      </div>
+
+                                      {/* Per-Unit Monthly Archive inside Unit Card */}
+                                      <div className="pt-2 border-t border-slate-200/70">
+                                        <button
+                                          type="button"
+                                          onClick={() =>
+                                            setExpandedUnitArchiveId(
+                                              isArchiveOpen ? null : archiveKey
+                                            )
+                                          }
+                                          className="w-full flex items-center justify-between text-[11px] font-bold text-[#0F294A] hover:underline"
+                                        >
+                                          <span className="flex items-center gap-1.5">
+                                            <Archive className="w-3.5 h-3.5 text-emerald-700" />
+                                            الأرشيف الشهري للوحدة ({unitArchive.length})
+                                          </span>
+                                          {isArchiveOpen ? (
+                                            <ChevronUp className="w-3.5 h-3.5 text-slate-400" />
+                                          ) : (
+                                            <ChevronDown className="w-3.5 h-3.5 text-slate-400" />
+                                          )}
+                                        </button>
+                                        {isArchiveOpen && (
+                                          <div className="mt-2 space-y-1.5">
+                                            {unitArchive.length === 0 ? (
+                                              <div className="text-[11px] text-slate-500 bg-white px-3 py-2 rounded-lg border border-slate-200">
+                                                لا توجد ملفات أرشيف شهرية لهذه الوحدة بعد.
+                                              </div>
+                                            ) : (
+                                              unitArchive.map((ar) => (
+                                                <div
+                                                  key={ar.id}
+                                                  className="text-[11px] text-slate-700 flex items-center justify-between gap-2 bg-white px-3 py-2 rounded-lg border border-slate-200 min-w-0"
+                                                >
+                                                  <div className="flex items-center gap-1.5 min-w-0">
+                                                    <span className="truncate font-semibold">
+                                                      {ar.unitOrReportName}
+                                                    </span>
+                                                    {isDemoArchiveEntry(ar) && (
+                                                      <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 text-[9px] font-bold shrink-0">
+                                                        بيانات تجريبية
+                                                      </span>
+                                                    )}
+                                                  </div>
+                                                  <span className="text-[10px] text-slate-500 shrink-0">
+                                                    {ar.monthLabelAr}
+                                                  </span>
+                                                </div>
+                                              ))
+                                            )}
+                                          </div>
+                                        )}
+                                      </div>
+                                    </div>
+                                  );
+                                })}
+                              </div>
+                            )}
+
+                            {subStories.length > 0 && (
+                              <div className="pt-2 space-y-1.5">
+                                <div className="text-[11px] font-bold text-slate-700">
+                                  قصص المادة ({subStories.length}):
+                                </div>
+                                {subStories.map((st) => (
+                                  <div
+                                    key={st.id}
+                                    className="p-2.5 rounded-lg border border-slate-200 bg-slate-50 flex flex-wrap items-center justify-between gap-2"
+                                  >
+                                    <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                                      <span className="font-bold text-slate-800">{st.titleAr}</span>
+                                      {isDemoLesson(st) && (
+                                        <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 text-[10px] font-bold">
+                                          بيانات تجريبية
+                                        </span>
+                                      )}
+                                    </div>
+                                    <button
+                                      type="button"
+                                      onClick={() => onPreviewLesson(st)}
+                                      className="px-2.5 py-1 rounded-lg bg-[#0F294A] text-white text-[11px] font-semibold flex items-center gap-1"
+                                    >
+                                      <Eye className="w-3 h-3" />
+                                      معاينة
+                                    </button>
+                                  </div>
+                                ))}
+                              </div>
+                            )}
+                          </div>
                         </div>
                       )}
                     </div>
@@ -1874,9 +2256,14 @@ export const StaffViews: React.FC<StaffViewsProps> = ({
                         className="p-3 rounded-xl border border-slate-200 bg-slate-50 space-y-2.5 text-xs"
                       >
                         <div className="flex flex-wrap items-center justify-between gap-2">
-                          <div className="flex flex-wrap items-center gap-2">
+                          <div className="flex flex-wrap items-center gap-1.5 min-w-0">
                             <span className="font-mono-num font-bold text-[#0F294A]">{st.code}</span>
                             <span className="text-slate-800 font-bold">{st.nameAr}</span>
+                            {isDemoStudent(st) && (
+                              <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 text-[10px] font-bold">
+                                بيانات تجريبية
+                              </span>
+                            )}
                             <span className="text-slate-400">·</span>
                             <span className="text-slate-500">
                               {YEAR_LABELS[st.year]} - {SEMESTER_LABELS[st.semester]}
@@ -2282,9 +2669,9 @@ export const StaffViews: React.FC<StaffViewsProps> = ({
               </div>
               {!isAdmin && (
                 <div className="text-slate-600 pt-1">
-                  المواد المسندة:{" "}
+                  المواد المسندة لتدريسها:{" "}
                   <strong>
-                    {visibleSubjects.map((s) => s.nameAr).join("، ") || "لا توجد مواد مسندة"}
+                    {myTeachingSubjects.map((s) => s.nameAr).join("، ") || "لا توجد مواد مسندة"}
                   </strong>
                 </div>
               )}

@@ -72,22 +72,19 @@ export const CourseConverterPanel: React.FC<CourseConverterPanelProps> = ({
     user.isHeadOfDept === true ||
     user.badges.includes("رئيس القسم");
 
-  // Doctors see their assigned subjects only; Head of Dept can see all subjects
+  // Doctors and Head see only subjects they personally teach in رفع مادتي
   const availableSubjects = useMemo(() => {
-    if (isHead) return subjects;
     return subjects.filter(
       (s) =>
         s.doctorCode === user.code ||
         s.doctorNameAr === user.nameAr ||
         (user.assignedSubjectIds && user.assignedSubjectIds.includes(s.id))
     );
-  }, [subjects, user, isHead]);
+  }, [subjects, user]);
 
   const [step, setStep] = useState<1 | 2 | 3>(1);
 
-  const [subjectId, setSubjectId] = useState(
-    availableSubjects[0]?.id || subjects[0]?.id || ""
-  );
+  const [subjectId, setSubjectId] = useState(availableSubjects[0]?.id || "");
 
   useEffect(() => {
     if (
@@ -103,9 +100,7 @@ export const CourseConverterPanel: React.FC<CourseConverterPanelProps> = ({
   }, [availableSubjects, subjectId]);
 
   const selectedSubject =
-    availableSubjects.find((s) => s.id === subjectId) ||
-    availableSubjects[0] ||
-    subjects[0];
+    availableSubjects.find((s) => s.id === subjectId) || availableSubjects[0];
 
   const [year, setYear] = useState<1 | 2 | 3 | 4>(selectedSubject?.year || 1);
   const [semester, setSemester] = useState<1 | 2>(selectedSubject?.semester || 1);
@@ -636,7 +631,7 @@ export const CourseConverterPanel: React.FC<CourseConverterPanelProps> = ({
 
       {/* ================= STEP 1: SUBJECT & UNIT METADATA ================= */}
       {step === 1 && (
-        <div className="rounded-2xl border border-slate-200 bg-white p-5 sm:p-6 space-y-5">
+        <div className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-6 space-y-5 min-w-0">
           <div className="border-b border-slate-100 pb-3">
             <h3 className="text-base font-bold text-[#0F294A]">الخطوة 1: تحديد المادة والوحدة</h3>
             <p className="text-xs text-slate-500 mt-0.5">
@@ -644,107 +639,118 @@ export const CourseConverterPanel: React.FC<CourseConverterPanelProps> = ({
             </p>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1.5">المادة</label>
-              <select
-                value={selectedSubject?.id || ""}
-                onChange={(e) => {
-                  const s = availableSubjects.find((x) => x.id === e.target.value);
-                  setSubjectId(e.target.value);
-                  if (s) {
-                    setYear(s.year);
-                    setSemester(s.semester);
-                    setCefr(s.cefrTarget);
-                  }
-                }}
-                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-xs bg-slate-50 font-bold text-slate-900 focus:outline-none focus:border-[#0F294A]"
-              >
-                {availableSubjects.map((s) => (
-                  <option key={s.id} value={s.id}>
-                    {s.nameEn} ({s.nameAr})
-                  </option>
-                ))}
-              </select>
+          {availableSubjects.length === 0 ? (
+            <div className="p-4 rounded-xl border border-amber-200 bg-amber-50 text-xs font-semibold text-amber-950">
+              {isHead
+                ? "لا توجد مواد مسندة لتدريسها حالياً. لتفعيل رفع وحدة في مادتك، أسند مادة لنفسك من شؤون القسم ← المواد والدكاترة."
+                : "لم تُسند إليك مواد بعد. تواصل مع رئيس القسم لتعيين مادتك."}
             </div>
+          ) : (
+            <>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1.5">المادة</label>
+                  <select
+                    value={selectedSubject?.id || ""}
+                    onChange={(e) => {
+                      const s = availableSubjects.find((x) => x.id === e.target.value);
+                      setSubjectId(e.target.value);
+                      if (s) {
+                        setYear(s.year);
+                        setSemester(s.semester);
+                        setCefr(s.cefrTarget);
+                      }
+                    }}
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-xs bg-slate-50 font-bold text-slate-900 focus:outline-none focus:border-[#0F294A]"
+                  >
+                    {availableSubjects.map((s) => (
+                      <option key={s.id} value={s.id}>
+                        {s.nameEn} ({s.nameAr})
+                      </option>
+                    ))}
+                  </select>
+                </div>
 
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1.5">السنة الدراسية</label>
-              <select
-                value={year}
-                onChange={(e) => setYear(Number(e.target.value) as 1 | 2 | 3 | 4)}
-                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-xs bg-slate-50"
-              >
-                <option value={1}>سنة أولى</option>
-                <option value={2}>سنة ثانية</option>
-                <option value={3}>سنة ثالثة</option>
-                <option value={4}>سنة رابعة</option>
-              </select>
-            </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1.5">السنة الدراسية</label>
+                  <select
+                    value={year}
+                    onChange={(e) => setYear(Number(e.target.value) as 1 | 2 | 3 | 4)}
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-xs bg-slate-50"
+                  >
+                    <option value={1}>سنة أولى</option>
+                    <option value={2}>سنة ثانية</option>
+                    <option value={3}>سنة ثالثة</option>
+                    <option value={4}>سنة رابعة</option>
+                  </select>
+                </div>
 
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1.5">الفصل الدراسي</label>
-              <select
-                value={semester}
-                onChange={(e) => setSemester(Number(e.target.value) as 1 | 2)}
-                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-xs bg-slate-50"
-              >
-                <option value={1}>الفصل الأول</option>
-                <option value={2}>الفصل الثاني</option>
-              </select>
-            </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1.5">الفصل الدراسي</label>
+                  <select
+                    value={semester}
+                    onChange={(e) => setSemester(Number(e.target.value) as 1 | 2)}
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-xs bg-slate-50"
+                  >
+                    <option value={1}>الفصل الأول</option>
+                    <option value={2}>الفصل الثاني</option>
+                  </select>
+                </div>
 
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1.5">المستوى المستهدف</label>
-              <select
-                value={cefr}
-                onChange={(e) => setCefr(e.target.value as CefrLevel)}
-                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-xs bg-slate-50 font-bold"
-              >
-                <option value="A1">مبتدئ</option>
-                <option value="A2">مبتدئ متقدم</option>
-                <option value="B1">متوسط</option>
-                <option value="B2">فوق المتوسط</option>
-                <option value="C1">متقدم</option>
-              </select>
-            </div>
-          </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1.5">المستوى المستهدف</label>
+                  <select
+                    value={cefr}
+                    onChange={(e) => setCefr(e.target.value as CefrLevel)}
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-xs bg-slate-50 font-bold"
+                  >
+                    <option value="A1">مبتدئ</option>
+                    <option value="A2">مبتدئ متقدم</option>
+                    <option value="B1">متوسط</option>
+                    <option value="B2">فوق المتوسط</option>
+                    <option value="C1">متقدم</option>
+                  </select>
+                </div>
+              </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                عنوان الوحدة بالعربية (اختياري)
-              </label>
-              <input
-                type="text"
-                value={unitTitleAr}
-                onChange={(e) => setUnitTitleAr(e.target.value)}
-                placeholder="مثال: الوحدة 3: أفعال الإلزام والنصيحة الأكاديمية"
-                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-xs bg-slate-50"
-              />
-            </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                    عنوان الوحدة بالعربية (اختياري)
+                  </label>
+                  <input
+                    type="text"
+                    value={unitTitleAr}
+                    onChange={(e) => setUnitTitleAr(e.target.value)}
+                    placeholder="مثال: الوحدة 3: أفعال الإلزام والنصيحة الأكاديمية"
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-xs bg-slate-50"
+                  />
+                </div>
 
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                توزيع صعوبة الأسئلة
-              </label>
-              <select
-                value={difficulty}
-                onChange={(e) => setDifficulty(e.target.value)}
-                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-xs bg-slate-50"
-              >
-                <option value="متدرجة (4 سهل + 4 متوسط + 2 صعب)">متدرجة (4 سهل + 4 متوسط + 2 صعب)</option>
-                <option value="مبسطة (6 سهل + 4 متوسط)">مبسطة (6 سهل + 4 متوسط)</option>
-                <option value="متقدمة (3 متوسط + 7 صعب)">متقدمة (3 متوسط + 7 صعب)</option>
-              </select>
-            </div>
-          </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                    توزيع صعوبة الأسئلة
+                  </label>
+                  <select
+                    value={difficulty}
+                    onChange={(e) => setDifficulty(e.target.value)}
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-xs bg-slate-50"
+                  >
+                    <option value="متدرجة (4 سهل + 4 متوسط + 2 صعب)">متدرجة (4 سهل + 4 متوسط + 2 صعب)</option>
+                    <option value="مبسطة (6 سهل + 4 متوسط)">مبسطة (6 سهل + 4 متوسط)</option>
+                    <option value="متقدمة (3 متوسط + 7 صعب)">متقدمة (3 متوسط + 7 صعب)</option>
+                  </select>
+                </div>
+              </div>
+            </>
+          )}
 
           <div className="flex justify-end pt-4 border-t border-slate-100">
             <button
               type="button"
+              disabled={!selectedSubject}
               onClick={() => setStep(2)}
-              className="min-h-[48px] px-6 py-2.5 rounded-xl bg-[#0F294A] text-white text-xs font-bold hover:bg-blue-950 flex items-center gap-2"
+              className="min-h-[48px] px-6 py-2.5 rounded-xl bg-[#0F294A] text-white text-xs font-bold hover:bg-blue-950 disabled:opacity-40 flex items-center gap-2"
             >
               <span>التالي: رفع ملف المادة</span>
               <ArrowLeft className="w-4 h-4" />

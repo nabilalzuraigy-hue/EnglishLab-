@@ -26,6 +26,7 @@ export interface UserAccount {
   placementCompleted: boolean;
   badges: string[];
   lastActiveDate: string;
+  isDemo?: boolean;
 }
 
 export interface Subject {
@@ -38,6 +39,7 @@ export interface Subject {
   doctorNameAr: string;
   cefrTarget: CefrLevel;
   descriptionAr: string;
+  isDemo?: boolean;
 }
 
 export interface VocabItem {
@@ -273,6 +275,8 @@ export interface LessonPackage {
     checksAr: string[];
   };
   reviewedByStaff?: boolean;
+  approvalStatus?: "draft" | "pending_approval" | "published";
+  isDemo?: boolean;
   hiddenByStaff?: boolean;
   scheduledPublishAt?: string;
   maxQuizAttempts?: number;
@@ -433,6 +437,7 @@ export interface ArchiveEntry {
   };
   lessonSnapshot?: LessonPackage;
   rawTextSnapshot?: string;
+  isDemo?: boolean;
 }
 
 export interface ManualArchiveFolder {
@@ -473,6 +478,7 @@ export interface CohortStudentSummary {
   avgDialogue: number;
   avgSummary: number;
   masteryCount: number;
+  isDemo?: boolean;
 }
 
 export type CohortStudentStats = CohortStudentSummary;

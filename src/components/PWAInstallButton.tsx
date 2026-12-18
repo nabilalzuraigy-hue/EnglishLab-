@@ -36,7 +36,7 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
       ? "w-full min-h-[44px] px-4 py-2.5 rounded-2xl border border-emerald-300 bg-emerald-50 text-emerald-900 text-xs font-bold hover:bg-emerald-100 flex items-center justify-center gap-2 transition-colors"
       : variant === "card"
       ? "w-full sm:w-auto min-h-[42px] px-5 py-2 rounded-xl border border-emerald-300 bg-emerald-50 text-emerald-900 text-xs font-bold hover:bg-emerald-100 flex items-center justify-center gap-2 transition-colors"
-      : "min-h-[36px] px-3 py-1.5 rounded-xl border border-emerald-200 bg-emerald-50 text-emerald-900 text-xs font-semibold hover:bg-emerald-100 whitespace-nowrap shrink-0 flex items-center gap-1.5";
+      : "min-h-[34px] px-2 sm:px-3 py-1 rounded-xl border border-emerald-200 bg-emerald-50 text-emerald-900 text-[11px] sm:text-xs font-semibold hover:bg-emerald-100 whitespace-nowrap shrink-0 flex items-center gap-1";
 
   return (
     <>
@@ -49,9 +49,16 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
         <img
           src="/department-header-icon.png"
           alt="أيقونة التطبيق"
-          className="w-5 h-5 rounded-md border border-emerald-200 bg-white object-contain shrink-0"
+          className="w-4 h-4 sm:w-5 sm:h-5 rounded-md border border-emerald-200 bg-white object-contain shrink-0"
         />
-        <span>ثبّت التطبيق</span>
+        {variant === "header" ? (
+          <>
+            <span className="sm:hidden">تثبيت</span>
+            <span className="hidden sm:inline">ثبّت التطبيق</span>
+          </>
+        ) : (
+          <span>ثبّت التطبيق</span>
+        )}
       </button>
 
       {showGuide && (
