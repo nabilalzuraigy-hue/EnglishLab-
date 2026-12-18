@@ -3,23 +3,16 @@ import {
   Archive,
   BarChart3,
   BookOpen,
-  Cloud,
   Compass,
   Headphones,
   Home,
-  KeyRound,
-  RefreshCw,
-  RotateCcw,
   Settings,
   ShieldAlert,
   Sparkles,
   UserCheck,
-  Volume2,
-  Wifi,
-  WifiOff,
   X,
 } from "lucide-react";
-import { getCurrentMonthMeta } from "./data/seedData";
+import { getCurrentMonthMeta, SEMESTER_LABELS, YEAR_LABELS } from "./data/seedData";
 import {
   AccentType,
   ArchiveEntry,
@@ -69,12 +62,17 @@ import { PWAInstallButton } from "./components/PWAInstallButton";
 export default function App() {
   const [state, setState] = useState<EnglishLabState>(() => loadState());
   const [studentTab, setStudentTab] = useState<StudentTab>("home");
-  const [staffTab, setStaffTab] = useState<StaffTab>("analytics");
+  const [staffTab, setStaffTab] = useState<StaffTab>(() => {
+    const initial = loadState();
+    const acc =
+      initial.accounts.find((a) => a.code === initial.currentUserCode) ||
+      initial.accounts[0];
+    return acc?.role === "admin" ? "analytics" : "my_subject";
+  });
   const [activeLesson, setActiveLesson] = useState<{
     lesson: LessonPackage;
     remediateIds?: string[];
   } | null>(null);
-  const [showAccountModal, setShowAccountModal] = useState(false);
   const [showVoiceCheck, setShowVoiceCheck] = useState<boolean>(() => {
     const initial = loadState();
     const acc =
@@ -139,8 +137,8 @@ export default function App() {
     }));
     showToast(
       firebaseStatus.configured
-        ? "تمت مزامنة السجلات والأرشيف مع Firestore بنجاح."
-        : "تمت مزامنة السجلات والأرشيف المحلي (الوضع التجريبي)."
+        ? "تمت مزامنة السجلات والأرشيف بنجاح."
+        : "تمت مزامنة السجلات والأرشيف المحلي بنجاح."
     );
   };
 
@@ -172,7 +170,6 @@ export default function App() {
 
   const handleLogout = () => {
     setState((prev) => ({ ...prev, currentUserCode: "" }));
-    setShowAccountModal(false);
     setCodeInput("");
     showToast("تم تسجيل الخروج بنجاح.");
   };
@@ -185,22 +182,23 @@ export default function App() {
   const switchRoleCode = (code: string) => {
     const normalized = code.trim().toUpperCase();
     const found = state.accounts.find((a) => a.code.toUpperCase() === normalized);
-    if (!found) {
-      setCodeError("الكود غير مسجل. جرّب: STU-001 أو DOC-001 أو ADMIN-001");
+    if (!found || found.isActive === false) {
+      setCodeError("الكود غير صحيح أو موقوف. استلم كودك من رئيس القسم.");
       return;
     }
     setCodeError("");
-    setShowAccountModal(false);
     setState((prev) => ({ ...prev, currentUserCode: found.code }));
     if (found.role === "student") {
       setStudentTab("home");
       if (!state.voiceCheck?.completed) {
         setShowVoiceCheck(true);
       }
-    } else {
+    } else if (found.role === "admin") {
       setStaffTab("analytics");
+    } else {
+      setStaffTab("my_subject");
     }
-    showToast(`تم تسجيل الدخول بحساب: ${found.nameAr} (${found.code})`);
+    showToast(`تم تسجيل الدخول بحساب: ${found.nameAr}`);
   };
 
   const handleConsumeGeminiQuota = (
@@ -670,16 +668,8 @@ export default function App() {
           <form
             onSubmit={(e) => {
               e.preventDefault();
-              const normalized = codeInput.trim().toUpperCase();
-              const found = state.accounts.find((a) => a.code.toUpperCase() === normalized);
-              if (!found) {
-                setCodeError("الكود غير صحيح أو موقوف. استلم كودك من رئيس القسم.");
-                return;
-              }
-              setCodeError("");
-              setState((prev) => ({ ...prev, currentUserCode: found.code }));
+              switchRoleCode(codeInput);
               setCodeInput("");
-              showToast(`تم تسجيل الدخول بنجاح: ${found.nameAr}`);
             }}
             className="space-y-4 text-right"
           >
@@ -718,6 +708,11 @@ export default function App() {
     );
   }
 
+  const isHead =
+    currentUser.code === "HEAD-001" ||
+    currentUser.isHeadOfDept === true ||
+    currentUser.badges?.includes("رئيس القسم");
+
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900 pb-20 md:pb-8">
       {/* TOP BAR (Strict 3-zone header: Brand — Nav Links — Single Primary Action) */}
@@ -729,7 +724,7 @@ export default function App() {
             onClick={() =>
               currentUser.role === "student"
                 ? setStudentTab("home")
-                : setStaffTab("analytics")
+                : setStaffTab(currentUser.role === "admin" ? "analytics" : "my_subject")
             }
             className="text-lg sm:text-xl font-extrabold tracking-tight text-[#0F294A] whitespace-nowrap shrink-0 flex items-center gap-2"
           >
@@ -741,11 +736,11 @@ export default function App() {
             <nav className="hidden md:flex items-center gap-6 text-sm font-semibold text-slate-600">
               {(
                 [
-                  { id: "home", label: "خطة اليوم" },
-                  { id: "curriculum", label: "المقرر" },
+                  { id: "home", label: "اليوم" },
+                  { id: "curriculum", label: "المواد" },
                   { id: "stories", label: "القصص" },
-                  { id: "errors", label: "المراجعة والقاموس" },
-                  { id: "progress", label: "تقدمي وأرشيفي" },
+                  { id: "errors", label: "المراجعة" },
+                  { id: "progress", label: "تقدمي" },
                 ] as Array<{ id: StudentTab; label: string }>
               ).map((item) => (
                 <button
@@ -763,25 +758,27 @@ export default function App() {
               ))}
             </nav>
           ) : (
-            <nav className="hidden md:flex items-center gap-6 text-sm font-semibold text-slate-600">
+            <nav className="hidden md:flex items-center gap-5 text-sm font-semibold text-slate-600">
               {(
-                (currentUser.code === "HEAD-001" || currentUser.isHeadOfDept === true || currentUser.badges?.includes("رئيس القسم")
+                (isHead
                   ? [
-                      { id: "analytics", label: "المتابعة والدرجات" },
-                      { id: "converter", label: "تحويل المقرر" },
-                      { id: "manage", label: "إدارة القسم" },
-                      { id: "archive", label: "الأرشيف الشهري" },
+                      { id: "my_subject", label: "مادتي" },
+                      { id: "converter", label: "رفع مادتي" },
+                      { id: "analytics", label: "متابعة طلابي" },
+                      { id: "manage", label: "شؤون القسم" },
+                      { id: "account", label: "حسابي" },
                     ]
                   : currentUser.role === "doctor"
                   ? [
+                      { id: "my_subject", label: "مادتي" },
+                      { id: "converter", label: "رفع مادتي" },
                       { id: "analytics", label: "متابعة طلابي" },
-                      { id: "converter", label: "تحويل المقرر لمادتك" },
-                      { id: "archive", label: "الأرشيف الشهري" },
+                      { id: "account", label: "حسابي" },
                     ]
                   : [
-                      { id: "analytics", label: "المتابعة الشاملة (قراءة)" },
-                      { id: "archive", label: "الأرشيف الشهري (قراءة)" },
-                      { id: "firebase", label: "حالة النظام" },
+                      { id: "analytics", label: "الاطلاع" },
+                      { id: "archive", label: "الأرشيف" },
+                      { id: "account", label: "حسابي" },
                     ]) as Array<{ id: StaffTab; label: string }>
               ).map((item) => (
                 <button
@@ -800,98 +797,35 @@ export default function App() {
             </nav>
           )}
 
-          {/* Zone 3: PWA Install + Primary Account/Role Switcher (Name & Role Only, NO Codes) */}
+          {/* Zone 3: PWA Install + Account Button (Name & Role / Year+Semester Only, NO Codes) */}
           <div className="flex items-center gap-2 shrink-0">
             <PWAInstallButton />
             <button
               type="button"
-              onClick={() => {
-                setCodeError("");
-                setShowAccountModal(true);
-              }}
+              onClick={() =>
+                currentUser.role === "student"
+                  ? setStudentTab("account")
+                  : setStaffTab("account")
+              }
               className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-[#0F294A] text-white text-xs font-semibold hover:bg-blue-950 whitespace-nowrap shrink-0 flex items-center gap-1.5"
             >
               <UserCheck className="w-3.5 h-3.5" />
-              <span className="truncate max-w-[150px]">{currentUser.nameAr}</span>
-              <span className="text-[11px] opacity-80 font-normal">
+              <span className="truncate max-w-[130px] sm:max-w-[180px]">{currentUser.nameAr}</span>
+              <span className="text-[11px] opacity-80 font-normal hidden sm:inline">
                 (
-                {currentUser.code === "HEAD-001" || currentUser.isHeadOfDept === true || currentUser.badges?.includes("رئيس القسم")
+                {isHead
                   ? "رئيس القسم"
                   : currentUser.role === "admin"
                   ? "مشرف"
                   : currentUser.role === "doctor"
                   ? "أستاذ المادة"
-                  : "طالب"}
+                  : `${YEAR_LABELS[currentUser.year]} · ${SEMESTER_LABELS[currentUser.semester]}`}
                 )
               </span>
             </button>
           </div>
         </div>
       </header>
-
-      {/* WORKSPACE STATUS STRIP (Clean Arabic terms, NO XP, NO Streak, NO Codes) */}
-      <div className="border-b border-slate-200 bg-white px-4 sm:px-6 py-2">
-        <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-2 text-xs">
-          <div className="flex flex-wrap items-center gap-3 text-slate-700 font-semibold">
-            {currentUser.role === "student" && (
-              <>
-                <span>
-                  المستوى: <strong className="font-en text-[#0F294A]">{currentUser.cefr}</strong>
-                </span>
-                <span className="text-slate-300">|</span>
-                <span className="font-mono-num">
-                  نقاط: <strong className="text-emerald-700">{currentUser.xp}</strong>
-                </span>
-                <span className="text-slate-300">|</span>
-                <span className="font-mono-num">
-                  أيام متتالية: <strong className="text-amber-600">{currentUser.streak}</strong>
-                </span>
-                <span className="text-slate-300">|</span>
-              </>
-            )}
-            <button
-              type="button"
-              onClick={() =>
-                setState((prev) => ({
-                  ...prev,
-                  isOnlineSimulated: !prev.isOnlineSimulated,
-                }))
-              }
-              className={`flex items-center gap-1 font-bold ${
-                isOnline ? "text-emerald-700" : "text-amber-700"
-              }`}
-              title="اضغط لتجربة وضع متصل / غير متصل"
-            >
-              {isOnline ? <Wifi className="w-3.5 h-3.5" /> : <WifiOff className="w-3.5 h-3.5" />}
-              <span>{isOnline ? "متصل" : "غير متصل (محفوظ في جهازك)"}</span>
-              {state.syncQueue.length > 0 && (
-                <span className="font-mono-num text-[11px] text-amber-700 flex items-center gap-0.5">
-                  <RefreshCw className="w-3 h-3" /> ({state.syncQueue.length} بانتظار المزامنة)
-                </span>
-              )}
-            </button>
-            <span className="text-slate-300">|</span>
-            <span className="font-mono-num flex items-center gap-1 text-[#0F294A]">
-              <Sparkles className="w-3.5 h-3.5 text-emerald-700" />
-              مرات إنشاء اليوم: <strong>{geminiRemaining}/5</strong>
-            </span>
-            {currentUser.role === "student" && (
-              <>
-                <span className="text-slate-300">|</span>
-                <button
-                  type="button"
-                  onClick={() => setShowVoiceCheck(true)}
-                  className="flex items-center gap-1 text-[#0F294A] hover:underline font-bold"
-                >
-                  <Volume2 className="w-3.5 h-3.5 text-emerald-700" />
-                  <span>فحص الصوت ({currentUser.accent === "en-GB" ? "UK" : "US"})</span>
-                </button>
-              </>
-            )}
-          </div>
-
-        </div>
-      </div>
 
       {/* MAIN CONTENT CONTAINER */}
       <main className="max-w-7xl mx-auto px-4 sm:px-6 py-5 sm:py-7">
@@ -959,7 +893,17 @@ export default function App() {
                   s.code === currentUser.code ? { ...s, cefr: newCefr } : s
                 ),
               }));
-              showToast(`تم تحديد مستواك: ${newCefr} (${score}%)`);
+              const levelLabel =
+                newCefr === "A1"
+                  ? "مبتدئ"
+                  : newCefr === "A2"
+                  ? "مبتدئ متقدم"
+                  : newCefr === "B1"
+                  ? "متوسط"
+                  : newCefr === "B2"
+                  ? "فوق المتوسط"
+                  : "متقدم";
+              showToast(`تم تحديد مستواك: ${levelLabel} (${score}%)`);
             }}
             onSaveWeeklySim={(examScore, speakingScore, notesAr) => {
               setState((prev) => ({
@@ -1013,6 +957,7 @@ export default function App() {
             }
             onSaveLastRecording={handleSaveLastRecording}
             onOpenVoiceCheck={() => setShowVoiceCheck(true)}
+            onLogout={handleLogout}
           />
         ) : (
           <StaffViews
@@ -1029,6 +974,8 @@ export default function App() {
             onSaveRawToArchive={handleSaveRawToArchive}
             onPublishLesson={handlePublishLesson}
             onPreviewLesson={(lesson) => setActiveLesson({ lesson })}
+            onLogout={handleLogout}
+            onChangeTab={setStaffTab}
             onAddSubject={(sub) => {
               setState((prev) => ({ ...prev, subjects: [sub, ...prev.subjects] }));
               showToast(`تمت إضافة مادة "${sub.nameEn}"`);
@@ -1169,7 +1116,7 @@ export default function App() {
                 ...prev,
                 archiveEntries: prev.archiveEntries.filter((e) => e.id !== entryId),
               }));
-              showToast("تم الحذف النهائي من الأرشيف (صلاحية الأدمن).");
+              showToast("تم الحذف من الأرشيف.");
             }}
             onRestoreArchiveVersion={(entry) => {
               if (!entry.lessonSnapshot) return;
@@ -1218,7 +1165,7 @@ export default function App() {
             {(
               [
                 { id: "home", label: "اليوم", icon: Home },
-                { id: "curriculum", label: "المقرر", icon: BookOpen },
+                { id: "curriculum", label: "المواد", icon: BookOpen },
                 { id: "stories", label: "القصص", icon: Headphones },
                 { id: "errors", label: "المراجعة", icon: ShieldAlert },
                 { id: "progress", label: "تقدمي", icon: Compass },
@@ -1236,7 +1183,7 @@ export default function App() {
                   }`}
                 >
                   <Icon className={`w-5 h-5 ${active ? "text-emerald-700" : ""}`} />
-                  <span className="mt-0.5">{t.label}</span>
+                  <span className="mt-0.5 truncate max-w-full px-0.5">{t.label}</span>
                 </button>
               );
             })}
@@ -1244,29 +1191,33 @@ export default function App() {
         ) : (
           <div
             className={`grid h-full items-center ${
-              currentUser.code === "HEAD-001" || currentUser.isHeadOfDept === true || currentUser.badges?.includes("رئيس القسم")
+              isHead
+                ? "grid-cols-5"
+                : currentUser.role === "doctor"
                 ? "grid-cols-4"
                 : "grid-cols-3"
             }`}
           >
             {(
-              (currentUser.code === "HEAD-001" || currentUser.isHeadOfDept === true || currentUser.badges?.includes("رئيس القسم")
+              (isHead
                 ? [
-                    { id: "analytics", label: "المتابعة", icon: BarChart3 },
-                    { id: "converter", label: "تحويل مقرر", icon: Sparkles },
-                    { id: "manage", label: "الإدارة", icon: Settings },
-                    { id: "archive", label: "الأرشيف", icon: Archive },
+                    { id: "my_subject", label: "مادتي", icon: BookOpen },
+                    { id: "converter", label: "رفع مادتي", icon: Sparkles },
+                    { id: "analytics", label: "متابعة طلابي", icon: BarChart3 },
+                    { id: "manage", label: "شؤون القسم", icon: Settings },
+                    { id: "account", label: "حسابي", icon: UserCheck },
                   ]
                 : currentUser.role === "doctor"
                 ? [
-                    { id: "analytics", label: "المتابعة", icon: BarChart3 },
-                    { id: "converter", label: "تحويل مقرر", icon: Sparkles },
-                    { id: "archive", label: "الأرشيف", icon: Archive },
+                    { id: "my_subject", label: "مادتي", icon: BookOpen },
+                    { id: "converter", label: "رفع مادتي", icon: Sparkles },
+                    { id: "analytics", label: "متابعة طلابي", icon: BarChart3 },
+                    { id: "account", label: "حسابي", icon: UserCheck },
                   ]
                 : [
-                    { id: "analytics", label: "المتابعة", icon: BarChart3 },
+                    { id: "analytics", label: "الاطلاع", icon: BarChart3 },
                     { id: "archive", label: "الأرشيف", icon: Archive },
-                    { id: "firebase", label: "حالة النظام", icon: Cloud },
+                    { id: "account", label: "حسابي", icon: UserCheck },
                   ]
               ) as Array<{ id: StaffTab; label: string; icon: typeof BarChart3 }>
             ).map((t) => {
@@ -1282,7 +1233,7 @@ export default function App() {
                   }`}
                 >
                   <Icon className={`w-5 h-5 ${active ? "text-emerald-700" : ""}`} />
-                  <span className="mt-0.5">{t.label}</span>
+                  <span className="mt-0.5 truncate max-w-full px-0.5">{t.label}</span>
                 </button>
               );
             })}
@@ -1342,60 +1293,6 @@ export default function App() {
             setShowVoiceCheck(false);
           }}
         />
-      )}
-
-      {/* ACCESS CODE / ROLE SWITCH MODAL */}
-      {showAccountModal && currentUser && (
-        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white w-full max-w-md rounded-2xl border border-slate-200 p-6 space-y-4 text-right">
-            <div className="flex items-center justify-between">
-              <h3 className="text-base font-bold text-[#0F294A] flex items-center gap-2">
-                <UserCheck className="w-4 h-4 text-emerald-700" />
-                معلومات الحساب
-              </h3>
-              <button
-                type="button"
-                onClick={() => setShowAccountModal(false)}
-                className="p-1.5 rounded-lg hover:bg-slate-100"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
-            <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-2 text-xs">
-              <div className="font-bold text-slate-900 text-sm">{currentUser.nameAr}</div>
-              <div className="font-en text-slate-600">{currentUser.nameEn}</div>
-              <div className="text-slate-500 flex items-center gap-2 pt-1">
-                <span>الكود: <strong className="font-mono-num text-[#0F294A]">{currentUser.code}</strong></span>
-                <span>
-                  الدور:{" "}
-                  <strong>
-                    {currentUser.code === "HEAD-001" ||
-                    currentUser.isHeadOfDept === true ||
-                    currentUser.badges?.includes("رئيس القسم")
-                      ? "رئيس القسم"
-                      : currentUser.role === "admin"
-                      ? "مشرف (قراءة فقط)"
-                      : currentUser.role === "doctor"
-                      ? "أستاذ المادة"
-                      : "طالب"}
-                  </strong>
-                </span>
-              </div>
-            </div>
-
-            <div className="pt-2">
-              <button
-                type="button"
-                onClick={handleLogout}
-                className="w-full min-h-[46px] rounded-xl bg-rose-600 text-white text-xs font-bold hover:bg-rose-700 transition-colors flex items-center justify-center gap-2"
-              >
-                <RotateCcw className="w-4 h-4" />
-                تسجيل الخروج / تبديل الكود
-              </button>
-            </div>
-          </div>
-        </div>
       )}
 
       {/* NON-BLOCKING TOAST */}

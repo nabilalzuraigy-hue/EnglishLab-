@@ -140,7 +140,7 @@ export const VoiceCheckModal: React.FC<VoiceCheckModalProps> = ({
               <div className="p-3 rounded-xl border border-amber-300 bg-amber-50 text-xs text-amber-950 flex items-start gap-2">
                 <AlertCircle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
                 <span>
-                  متصفحك الحالي لا يدعم محرك النطق المدمج (Web Speech API) — يمكنك إكمال كل الدروس والتدريب بنظام القراءة والكتابة التفاعلي.
+                  متصفحك الحالي لا يدعم النطق الصوتي المباشر — يمكنك إكمال كل الدروس والتدريب بنظام القراءة والكتابة التفاعلي.
                 </span>
               </div>
             ) : (

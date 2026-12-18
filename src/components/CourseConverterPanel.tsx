@@ -106,20 +106,23 @@ export const CourseConverterPanel: React.FC<CourseConverterPanelProps> = ({
       };
       reader.readAsText(file);
     } else {
-      // For PDF, Word docx, images: in browser client without server binary parsing,
-      // try reading text, and if binary or scanned, show friendly Arabic fallback to paste text
+      // For PDF, Word docx, images: attempt readable text extraction, otherwise clear Arabic fallback
       const reader = new FileReader();
       reader.onload = () => {
         const text = typeof reader.result === "string" ? reader.result : "";
-        // Clean readable ascii/utf8 text
-        const printable = text.replace(/[^\x20-\x7E\u0600-\u06FF\n\r\t]/g, " ").trim();
-        if (printable.length > 50) {
+        const printable = text.replace(/[^\x20-\x7E\u0600-\u06FF\n\r\t]/g, " ").replace(/\s{3,}/g, " ").trim();
+        if (printable.length > 60 && !printable.startsWith("%PDF") && !printable.includes("PK")) {
           setRawText(printable);
         } else {
           setFileReadNotice(
-            "تم استلام الملف بنجاح. إذا كان الملف يحتوي على صفحات مصورة أو مستند منسق، يمكنك أيضاً نسخ النص المهم ولصقه في الصندوق أدناه لضمان دقة التحويل."
+            "تعذّر استخراج النص تلقائياً من هذا الملف لأن تنسيقه مصوّر أو منسّق. تم حفظ الملف بنجاح، ويمكنك نسخ النص المهم ولصقه في المربع أدناه للمتابعة."
           );
         }
+      };
+      reader.onerror = () => {
+        setFileReadNotice(
+          "تعذّر قراءة هذا الملف على المتصفح. يرجى لصق نص المحاضرة في المربع أدناه للمتابعة."
+        );
       };
       reader.readAsText(file);
     }
@@ -273,7 +276,7 @@ export const CourseConverterPanel: React.FC<CourseConverterPanelProps> = ({
           <div>
             <h2 className="text-xl font-bold text-[#0F294A] flex items-center gap-2">
               <Sparkles className="w-5 h-5 text-emerald-700" />
-              تحويل مقرر (لمادتك فقط)
+              رفع مادتي (لمادتك فقط)
             </h2>
             <p className="text-xs text-slate-500 mt-0.5">
               المحتوى العلمي لا يتغير 100% — يتحول في 3 خطوات بسيطة إلى وحدة تفاعلية خفيفة تذاكر أوفلاين.
@@ -284,26 +287,29 @@ export const CourseConverterPanel: React.FC<CourseConverterPanelProps> = ({
           </span>
         </div>
 
-        {/* 3-Step Stepper Navigation */}
+        {/* 3-Step Stepper Navigation (strictly locked until previous completed) */}
         <div className="grid grid-cols-3 gap-2 pt-2 border-t border-slate-100">
           {[
-            { num: 1, title: "1. المادة والبيانات" },
-            { num: 2, title: "2. رفع ملف المادة" },
+            { num: 1, title: "1. المادة" },
+            { num: 2, title: "2. رفع الملف" },
             { num: 3, title: "3. مراجعة ونشر" },
           ].map((s) => {
             const isActive = step === s.num;
             const isCompleted = step > s.num;
+            const canClick =
+              s.num === 1 ||
+              (s.num === 2 && step >= 2) ||
+              (s.num === 3 && Boolean(draftLesson));
+
             return (
               <button
                 key={s.num}
                 type="button"
+                disabled={!canClick}
                 onClick={() => {
-                  // Only allow navigating to previous or completed steps
-                  if (s.num === 1 || (s.num === 2 && rawText.length >= 0) || (s.num === 3 && draftLesson)) {
-                    setStep(s.num as 1 | 2 | 3);
-                  }
+                  if (canClick) setStep(s.num as 1 | 2 | 3);
                 }}
-                className={`py-2 px-3 rounded-xl text-xs font-bold transition-all text-center flex items-center justify-center gap-1.5 ${
+                className={`py-2 px-3 rounded-xl text-xs font-bold transition-all text-center flex items-center justify-center gap-1.5 disabled:opacity-50 disabled:cursor-not-allowed ${
                   isActive
                     ? "bg-[#0F294A] text-white shadow-sm"
                     : isCompleted
@@ -390,13 +396,13 @@ export const CourseConverterPanel: React.FC<CourseConverterPanelProps> = ({
               <select
                 value={cefr}
                 onChange={(e) => setCefr(e.target.value as CefrLevel)}
-                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-xs bg-slate-50 font-en font-bold"
+                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-xs bg-slate-50 font-bold"
               >
-                <option value="A1">A1 - مبتدئ</option>
-                <option value="A2">A2 - أساسي</option>
-                <option value="B1">B1 - متوسط</option>
-                <option value="B2">B2 - فوق المتوسط</option>
-                <option value="C1">C1 - متقدم</option>
+                <option value="A1">مبتدئ</option>
+                <option value="A2">مبتدئ متقدم</option>
+                <option value="B1">متوسط</option>
+                <option value="B2">فوق المتوسط</option>
+                <option value="C1">متقدم</option>
               </select>
             </div>
           </div>
@@ -472,10 +478,10 @@ export const CourseConverterPanel: React.FC<CourseConverterPanelProps> = ({
               </div>
               <div>
                 <div className="text-base font-extrabold text-[#0F294A]">
-                  اضغط هنا لرفع ملف المادة
+                  رفع ملف المادة
                 </div>
                 <div className="text-xs text-slate-500 mt-1">
-                  يقبل ملفات PDF و Word و TXT و Markdown وصور صفحات المحاضرة
+                  يقبل PDF و Word و txt و md وصور صفحات المحاضرة
                 </div>
               </div>
             </label>
@@ -510,7 +516,7 @@ export const CourseConverterPanel: React.FC<CourseConverterPanelProps> = ({
           <div className="space-y-2">
             <div className="flex items-center justify-between">
               <label className="text-xs font-bold text-slate-700">
-                نص المحاضرة للمراجعة قبل التحويل:
+                أو لصق النص يدوياً للمراجعة قبل التحويل:
               </label>
               <button
                 type="button"
@@ -593,7 +599,17 @@ export const CourseConverterPanel: React.FC<CourseConverterPanelProps> = ({
           <div className="p-4 rounded-xl border border-slate-200 bg-slate-50 space-y-2">
             <div className="flex items-center justify-between">
               <span className="text-xs font-bold text-slate-900">{draftLesson.titleAr}</span>
-              <span className="font-en text-xs font-bold text-emerald-800">{draftLesson.cefr}</span>
+              <span className="text-xs font-bold text-emerald-800">
+                {draftLesson.cefr === "A1"
+                  ? "مبتدئ"
+                  : draftLesson.cefr === "A2"
+                  ? "مبتدئ متقدم"
+                  : draftLesson.cefr === "B1"
+                  ? "متوسط"
+                  : draftLesson.cefr === "B2"
+                  ? "فوق المتوسط"
+                  : "متقدم"}
+              </span>
             </div>
             <div className="font-en text-xs text-slate-600">{draftLesson.titleEn}</div>
             <div className="text-[11px] text-slate-500">

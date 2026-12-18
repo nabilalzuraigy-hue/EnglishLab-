@@ -1854,7 +1854,7 @@ export const LessonPlayerModal: React.FC<LessonPlayerModalProps> = ({
               {/* SRS Scheduler */}
               <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4 space-y-3">
                 <div className="text-sm font-bold text-slate-900">
-                  جدولة المراجعة المتباعدة (SRS)
+                  جدولة المراجعة القادمة
                 </div>
                 <div className="grid grid-cols-3 gap-2">
                   {[
