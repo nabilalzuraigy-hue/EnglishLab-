@@ -100,7 +100,7 @@ export const VoiceCheckModal: React.FC<VoiceCheckModalProps> = ({
         <div className="px-5 py-4 border-b border-slate-200 bg-slate-50 flex items-center justify-between gap-3">
           <div>
             <h2 className="text-base sm:text-lg font-bold text-[#0F294A]">
-              اختبار الصوت السريع من جهازك (أوفلاين ومجاني)
+              اختبار الصوت السريع من جهازك (دون إنترنت ومجاني)
             </h2>
             <p className="text-xs text-slate-600 mt-0.5">
               يعتمد التطبيق على نطق جهازك مباشرة بدون إرسال أي بيانات للخادم.
@@ -380,7 +380,7 @@ export const VoiceCheckModal: React.FC<VoiceCheckModalProps> = ({
         {/* Footer */}
         <div className="px-5 py-3.5 border-t border-slate-200 bg-slate-50 flex flex-wrap items-center justify-between gap-2">
           <span className="text-[11px] text-slate-500">
-            يعمل أوفلاين بالكامل بعد تنزيل الصوت مرة واحدة.
+            يعمل دون إنترنت بالكامل بعد تنزيل الصوت مرة واحدة.
           </span>
           <button
             type="button"

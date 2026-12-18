@@ -28,8 +28,20 @@ export function loadState(): EnglishLabState {
         cacheHits: parsed.geminiQuota?.cacheHits ?? 0,
         upgradePlannedNotice:
           parsed.geminiQuota?.upgradePlannedNotice ||
-          "خطة الترقية السحابية غير مفعلة حالياً — يعمل النظام بالحصّة المجانية اليومية.",
+          "الحصة اليومية المخصصة مجاناً تعمل بصورة طبيعية.",
       };
+    }
+    if (!parsed.fontScale) {
+      parsed.fontScale = "normal";
+    }
+    if (!parsed.academicYearLabel) {
+      parsed.academicYearLabel = getCurrentMonthMeta().academicYear;
+    }
+    if (Array.isArray(parsed.errorBank)) {
+      parsed.errorBank = parsed.errorBank.map((e) => ({
+        ...e,
+        mastered: (e.fixedCount || 0) >= 3,
+      }));
     }
     const hasYearGradedStories =
       Array.isArray(parsed.lessons) &&
@@ -69,6 +81,50 @@ export function addDaysISO(days: number): string {
   return d.toISOString().slice(0, 10);
 }
 
+export function isLessonVisibleToStudent(
+  lesson: LessonPackage,
+  nowMs: number = Date.now()
+): boolean {
+  if (lesson.hiddenByStaff) return false;
+  if (lesson.scheduledPublishAt) {
+    const scheduledTs = new Date(lesson.scheduledPublishAt).getTime();
+    if (!Number.isNaN(scheduledTs) && scheduledTs > nowMs) {
+      return false;
+    }
+  }
+  return true;
+}
+
+export function normalizeArabicName(name: string): string {
+  return name
+    .trim()
+    .replace(/[\u064B-\u065F\u0670]/g, "")
+    .replace(/[أإآ]/g, "ا")
+    .replace(/ة/g, "ه")
+    .replace(/ى/g, "ي")
+    .replace(/\s+/g, " ")
+    .toLowerCase();
+}
+
+export function areArabicNamesSimilar(a: string, b: string): boolean {
+  const na = normalizeArabicName(a);
+  const nb = normalizeArabicName(b);
+  if (!na || !nb) return false;
+  if (na === nb) return true;
+  const partsA = na.split(" ").filter(Boolean);
+  const partsB = nb.split(" ").filter(Boolean);
+  if (partsA.length >= 2 && partsB.length >= 2) {
+    if (partsA[0] === partsB[0] && partsA[partsA.length - 1] === partsB[partsB.length - 1]) {
+      return true;
+    }
+    const common = partsA.filter((p) => partsB.includes(p));
+    if (common.length >= 2 && common.length >= Math.min(partsA.length, partsB.length) - 1) {
+      return true;
+    }
+  }
+  return false;
+}
+
 export function buildAutoArchiveForCompletion(
   user: UserAccount,
   lesson: LessonPackage,
@@ -78,7 +134,7 @@ export function buildAutoArchiveForCompletion(
   const monthMeta = getCurrentMonthMeta();
   return {
     id: `arch-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
-    academicYear: monthMeta.academicYear,
+    academicYear: completion.academicYear || monthMeta.academicYear,
     year: lesson.year,
     semester: lesson.semester,
     monthKey: monthMeta.key,
@@ -94,7 +150,7 @@ export function buildAutoArchiveForCompletion(
     studentNameAr: user.nameAr,
     createdAt: new Date().toISOString(),
     synced: false,
-    payloadSummaryAr: `النتيجة الإجمالية ${completion.overallScore}% (نطق ${completion.pronunciationScore}% · حوار ${completion.dialogueScore}% · تلخيص ${completion.summaryScore}%) — ${
+    payloadSummaryAr: `${completion.countsForGrade === false ? "تدريب غير محتسب بالدرجات — " : ""}النتيجة الإجمالية ${completion.overallScore}% (نطق ${completion.pronunciationScore}% · حوار ${completion.dialogueScore}% · تلخيص ${completion.summaryScore}%) — ${
       completion.mastered ? "تم تحقيق الإتقان ≥ 80%" : "بحاجة لمراجعة الجزء الضعيف"
     }.`,
     metrics: {

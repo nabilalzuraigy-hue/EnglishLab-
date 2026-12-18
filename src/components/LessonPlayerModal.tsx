@@ -3,6 +3,8 @@ import {
   AlertCircle,
   ArrowRight,
   BookOpen,
+  CheckCircle2,
+  Download,
   Eye,
   EyeOff,
   HelpCircle,
@@ -65,6 +67,9 @@ interface LessonPlayerModalProps {
   unifiedDictionary: UnifiedDictionaryWord[];
   remediateQuestionIds?: string[];
   initialSpeedMode?: SpeechSpeedMode;
+  isDownloaded?: boolean;
+  attemptsUsed?: number;
+  onToggleDownload?: (lessonId: string) => void;
   onClose: () => void;
   onAddToDictionary: (vocab: VocabItem, lesson: LessonPackage, silent?: boolean) => void;
   onUpdateWordStatus: (wordKey: string, status: DictionaryMasteryStatus) => void;
@@ -102,6 +107,14 @@ const STEP_LABELS: Record<PlayerStep, string> = {
   9: "النتيجة والإتقان",
 };
 
+const LEVEL_ARABIC: Record<string, string> = {
+  A1: "مبتدئ",
+  A2: "مبتدئ متقدم",
+  B1: "متوسط",
+  B2: "فوق المتوسط",
+  C1: "متقدم",
+};
+
 export const LessonPlayerModal: React.FC<LessonPlayerModalProps> = ({
   lesson,
   subjectNameAr,
@@ -113,6 +126,9 @@ export const LessonPlayerModal: React.FC<LessonPlayerModalProps> = ({
   unifiedDictionary,
   remediateQuestionIds,
   initialSpeedMode = "normal",
+  isDownloaded = false,
+  attemptsUsed = 0,
+  onToggleDownload,
   onClose,
   onAddToDictionary,
   onUpdateWordStatus,
@@ -131,6 +147,13 @@ export const LessonPlayerModal: React.FC<LessonPlayerModalProps> = ({
   const [isSpeaking, setIsSpeaking] = useState(false);
   const [speechNoticeAr, setSpeechNoticeAr] = useState<string | null>(null);
   const [latestRecording, setLatestRecording] = useState<LastRecordingSnapshot | null>(null);
+
+  const maxQuizAttempts = lesson.maxQuizAttempts ?? 2;
+  const remainingAttempts = Math.max(0, maxQuizAttempts - attemptsUsed);
+  const isUngradedStory = lesson.kind === "story" && lesson.storyGraded !== true;
+  const isPracticeOnly = isRemediationOnly || isUngradedStory || remainingAttempts <= 0;
+  const [quizStarted, setQuizStarted] = useState<boolean>(isRemediationOnly);
+  const [quizFinished, setQuizFinished] = useState<boolean>(false);
 
   // Step 1 timer
   const [listenSeconds, setListenSeconds] = useState(0);
@@ -358,7 +381,7 @@ export const LessonPlayerModal: React.FC<LessonPlayerModalProps> = ({
       setSimSelected("");
       setSimSubmitted(false);
     } else {
-      setStep(isRemediationOnly ? 9 : 5);
+      setQuizFinished(true);
     }
   };
 
@@ -627,6 +650,9 @@ export const LessonPlayerModal: React.FC<LessonPlayerModalProps> = ({
       synced: isOnline,
       srsNextDays: srsDays,
       srsNextDate: addDaysISO(srsDays),
+      attemptNumber: attemptsUsed + 1,
+      isPractice: isPracticeOnly,
+      countsForGrade: !isPracticeOnly,
     };
     const xpEarned = mastered ? 60 : 25;
     onCompleteLesson(record, capturedErrors, xpEarned);
@@ -640,6 +666,8 @@ export const LessonPlayerModal: React.FC<LessonPlayerModalProps> = ({
     setQSubmitted(false);
     setQIsCorrect(false);
     setShowSimilar(false);
+    setQuizStarted(true);
+    setQuizFinished(false);
     setStep(4);
   };
 
@@ -649,12 +677,12 @@ export const LessonPlayerModal: React.FC<LessonPlayerModalProps> = ({
     <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-2 sm:p-4">
       <div className="bg-white w-full max-w-4xl max-h-[94vh] rounded-2xl border border-slate-200 shadow-2xl flex flex-col overflow-hidden">
         {/* Player Header */}
-        <div className="px-4 sm:px-6 py-3.5 border-b border-slate-200 bg-slate-50 flex items-center justify-between gap-3">
-          <div className="min-w-0">
-            <div className="flex items-center gap-2 text-xs text-slate-500">
+        <div className="px-4 sm:px-6 py-3.5 border-b border-slate-200 bg-slate-50 flex flex-wrap items-center justify-between gap-2.5">
+          <div className="min-w-0 flex-1">
+            <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
               <span>{subjectNameAr}</span>
               <span aria-hidden="true">·</span>
-              <span>{lesson.cefr}</span>
+              <span>{LEVEL_ARABIC[lesson.cefr] || lesson.cefr}</span>
               <span aria-hidden="true">·</span>
               <span className="tabular-nums">{lesson.estimatedMinutes} دقائق</span>
             </div>
@@ -663,14 +691,33 @@ export const LessonPlayerModal: React.FC<LessonPlayerModalProps> = ({
             </h2>
           </div>
 
-          <div className="flex items-center gap-1.5 shrink-0">
+          <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+            {onToggleDownload && (
+              <button
+                type="button"
+                onClick={() => onToggleDownload(lesson.id)}
+                className={`min-h-[36px] px-3 py-1.5 rounded-lg border text-xs font-bold whitespace-nowrap flex items-center gap-1.5 transition-colors ${
+                  isDownloaded
+                    ? "border-emerald-300 bg-emerald-50 text-emerald-800 hover:bg-emerald-100"
+                    : "border-slate-300 bg-white text-[#0F294A] hover:bg-slate-100"
+                }`}
+                title="حفظ الدرس للمذاكرة دون إنترنت"
+              >
+                {isDownloaded ? (
+                  <CheckCircle2 className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
+                ) : (
+                  <Download className="w-3.5 h-3.5 text-[#0F294A] shrink-0" />
+                )}
+                <span>{isDownloaded ? "محفوظ دون إنترنت" : "غير محفوظ · احفظ دون إنترنت"}</span>
+              </button>
+            )}
             <button
               type="button"
               onClick={() => setAccent((a) => (a === "en-US" ? "en-GB" : "en-US"))}
               className="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-100 whitespace-nowrap"
               title="تبديل اللهجة الافتراضية"
             >
-              {accent === "en-US" ? "US أمريكي" : "UK بريطاني"}
+              {accent === "en-US" ? "أمريكي" : "بريطاني"}
             </button>
             <button
               type="button"
@@ -680,7 +727,7 @@ export const LessonPlayerModal: React.FC<LessonPlayerModalProps> = ({
               className="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-100 whitespace-nowrap"
               title="تبديل سرعة النطق"
             >
-              {speedMode === "slow" ? "بطيء 0.75x" : "عادي 1x"}
+              {speedMode === "slow" ? "بطيء" : "عادي"}
             </button>
             <button
               type="button"
@@ -742,12 +789,16 @@ export const LessonPlayerModal: React.FC<LessonPlayerModalProps> = ({
                   <div className="flex flex-wrap items-center gap-2 text-slate-700 font-semibold">
                     <span>السنة {lesson.year}</span>
                     <span aria-hidden="true">·</span>
-                    <span className="font-en text-emerald-800">
-                      {lesson.storyCefrRange || lesson.cefr}
+                    <span className="text-emerald-800">
+                      {LEVEL_ARABIC[lesson.cefr] || lesson.cefr}
                       {lesson.vocabRangeLabel ? ` (${lesson.vocabRangeLabel})` : ""}
                     </span>
                     <span aria-hidden="true">·</span>
                     <span className="tabular-nums">{lesson.listeningTargetSeconds} ثانية</span>
+                    <span aria-hidden="true">·</span>
+                    <span className="text-[#0F294A] font-bold">
+                      {lesson.storyGraded ? "قصة بدرجة معتمدة" : "تدريب بدون درجة"}
+                    </span>
                   </div>
                   <div className="text-slate-700">
                     <strong className="text-[#0F294A]">القاعدة المستهدفة: </strong>
@@ -771,7 +822,7 @@ export const LessonPlayerModal: React.FC<LessonPlayerModalProps> = ({
                   <Volume2 className="w-7 h-7" />
                 </div>
                 <p className="text-sm text-slate-700 max-w-md mx-auto leading-relaxed">
-                  اضغط تشغيل للاستماع عبر محرك جهازك مجاناً أوفلاين ({accent === "en-US" ? "نطق أمريكي" : "نطق بريطاني"}).
+                  اضغط تشغيل للاستماع عبر صوت جهازك مجاناً دون إنترنت ({accent === "en-US" ? "نطق أمريكي" : "نطق بريطاني"}).
                 </p>
 
                 <div className="flex flex-wrap items-center justify-center gap-2.5">
@@ -885,7 +936,6 @@ export const LessonPlayerModal: React.FC<LessonPlayerModalProps> = ({
                           onClick={() => {
                             setSelectedVocab(t.vocab!);
                             handleSpeak(t.vocab!.word);
-                            onAddToDictionary(t.vocab!, lesson, false);
                           }}
                           className={`inline px-1.5 py-0.5 mx-0.5 rounded font-semibold underline decoration-emerald-500 decoration-2 underline-offset-4 transition-colors ${
                             selectedVocab?.id === t.vocab.id
@@ -901,7 +951,7 @@ export const LessonPlayerModal: React.FC<LessonPlayerModalProps> = ({
                     )}
                   </p>
                   <p className="text-[11px] text-slate-500 mt-3 pt-2 border-t border-slate-100">
-                    أي كلمة ملونة تضغط عليها تُنطق وتُفتح بطاقتها الموحدة وتُحفظ تلقائياً في «كلماتي» دون تكرار.
+                    اضغط أي كلمة ملوّنة لسماع نطقها وعرض معناها مع زر «حفظ في كلماتي».
                   </p>
                 </div>
 
@@ -979,7 +1029,6 @@ export const LessonPlayerModal: React.FC<LessonPlayerModalProps> = ({
                         onClick={() => {
                           setSelectedVocab(v);
                           handleSpeak(v.word);
-                          onAddToDictionary(v, lesson, true);
                         }}
                       >
                         <div className="min-w-0">
@@ -1006,7 +1055,7 @@ export const LessonPlayerModal: React.FC<LessonPlayerModalProps> = ({
                                 : "bg-slate-100 text-slate-700 hover:bg-emerald-700 hover:text-white"
                             }`}
                           >
-                            {inDict ? "في كلماتي" : "أضف"}
+                            {inDict ? "محفوظة في كلماتي" : "حفظ في كلماتي"}
                           </button>
                         </div>
                       </div>
@@ -1063,15 +1112,78 @@ export const LessonPlayerModal: React.FC<LessonPlayerModalProps> = ({
             </div>
           )}
 
-          {/* STEP 4: ADAPTIVE QUESTIONS */}
-          {step === 4 && currentQuestion && (
+          {/* STEP 4: ADAPTIVE QUESTIONS WITH ATTEMPTS COUNTER & INSTANT SCORE */}
+          {step === 4 && !quizStarted && (
+            <div className="rounded-2xl border border-slate-200 bg-white p-6 text-center space-y-4">
+              <h3 className="text-xl font-bold text-[#0F294A]">
+                الاختبار القصير ({activeQuestions.length} أسئلة)
+              </h3>
+
+              {isUngradedStory ? (
+                <div className="p-4 rounded-xl border border-slate-200 bg-slate-50 text-xs text-slate-700 font-semibold max-w-md mx-auto">
+                  هذه القصة للتدريب بدون درجات — لا تدخل كشف الدرجات.
+                </div>
+              ) : remainingAttempts > 0 ? (
+                <div className="p-4 rounded-xl border border-emerald-200 bg-emerald-50 text-xs text-emerald-900 font-bold max-w-md mx-auto space-y-1">
+                  <div className="text-sm">
+                    المحاولات المتبقية المعتمدة: <span className="font-mono-num">{remainingAttempts}</span> من{" "}
+                    <span className="font-mono-num">{maxQuizAttempts}</span>
+                  </div>
+                  <div className="text-[11px] font-normal text-emerald-800">
+                    ستظهر درجتك فور انتهاء الأسئلة، وبعد نفاد المحاولات يمكنك التدريب دائماً دون تغيير درجتك.
+                  </div>
+                </div>
+              ) : (
+                <div className="p-4 rounded-xl border border-amber-200 bg-amber-50 text-xs text-amber-900 font-bold max-w-md mx-auto space-y-1">
+                  <div>المحاولات المتبقية المعتمدة: 0 من {maxQuizAttempts}</div>
+                  <div className="text-[11px] font-normal">
+                    أنت الآن في وضع التدريب: يمكنك الحل وإعادة الدرس كما تشاء دون تغيير درجتك المعتمدة.
+                  </div>
+                </div>
+              )}
+
+              <button
+                type="button"
+                onClick={() => setQuizStarted(true)}
+                className="min-h-[48px] px-7 py-2.5 rounded-xl bg-[#0F294A] text-white text-sm font-bold hover:bg-blue-950"
+              >
+                ابدأ الاختبار القصير
+              </button>
+            </div>
+          )}
+
+          {step === 4 && quizStarted && quizFinished && (
+            <div className="rounded-2xl border border-emerald-200 bg-emerald-50/70 p-6 text-center space-y-4">
+              <div className="text-xs font-bold text-emerald-800">درجة الاختبار القصير فوراً</div>
+              <div className="font-mono-num text-4xl font-extrabold text-[#0F294A]">
+                {quizPct}%
+              </div>
+              <div className="text-sm font-bold text-slate-900">
+                أجبت إجابة صحيحة على {correctQIds.length} من أصل {activeQuestions.length} أسئلة
+              </div>
+              <p className="text-xs text-slate-600 max-w-md mx-auto">
+                {isPracticeOnly
+                  ? "هذا الحل في وضع التدريب — درجتك الرسمية المعتمدة تبقى ثابتة دون تغيير."
+                  : `تم رصد نتيجتك في هذه المحاولة (المتبقي بعد الاعتماد: ${Math.max(0, remainingAttempts - 1)} من ${maxQuizAttempts}).`}
+              </p>
+              <button
+                type="button"
+                onClick={() => setStep(isRemediationOnly ? 9 : 5)}
+                className="min-h-[46px] px-6 py-2.5 rounded-xl bg-emerald-700 text-white text-sm font-bold hover:bg-emerald-800"
+              >
+                {isRemediationOnly ? "عرض النتيجة النهائية" : "الانتقال إلى الترديد والنطق"}
+              </button>
+            </div>
+          )}
+
+          {step === 4 && quizStarted && !quizFinished && currentQuestion && (
             <div className="space-y-5">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <h3 className="text-lg font-bold text-slate-900">
-                    {isRemediationOnly ? "إعادة الجزء الضعيف فقط" : "4. التدريب التفاعلي التكيفي"}
+                    {isRemediationOnly ? "إعادة الجزء الضعيف فقط" : "4. الاختبار القصير والتدريب التكيفي"}
                   </h3>
-                  <div className="text-xs text-slate-500 flex items-center gap-2 mt-0.5">
+                  <div className="text-xs text-slate-500 flex flex-wrap items-center gap-2 mt-0.5">
                     <span>
                       السؤال {qIndex + 1} من {activeQuestions.length}
                     </span>
@@ -1095,7 +1207,11 @@ export const LessonPlayerModal: React.FC<LessonPlayerModalProps> = ({
                           : "فهم")}
                     </span>
                     <span aria-hidden="true">·</span>
-                    <span>أوفلاين 100%</span>
+                    <span className="font-semibold text-[#0F294A]">
+                      {isPracticeOnly
+                        ? "وضع التدريب"
+                        : `المحاولات المتبقية: ${remainingAttempts}`}
+                    </span>
                   </div>
                 </div>
                 <div className="font-mono-num text-sm font-bold text-emerald-700">
@@ -1327,7 +1443,7 @@ export const LessonPlayerModal: React.FC<LessonPlayerModalProps> = ({
             <div className="space-y-5">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
-                  <h3 className="text-lg font-bold text-slate-900">5. الترديد ونسبة النطق (Shadowing)</h3>
+                  <h3 className="text-lg font-bold text-slate-900">5. الترديد ونسبة النطق</h3>
                   <p className="text-sm text-slate-600">
                     استمع للجملة ثم ردّدها (3–8 ثوانٍ). لا نحفظ ملفات صوت ثقيلة، بل نحفظ النسبة والنص فقط.
                   </p>
@@ -1826,9 +1942,11 @@ export const LessonPlayerModal: React.FC<LessonPlayerModalProps> = ({
                     : "لم تحقق 80% بعد — أعد الجزء الضعيف فقط دون إعادة الدرس كاملاً"}
                 </h3>
                 <p className="text-xs text-slate-600">
-                  {mastered
+                  {isPracticeOnly
+                    ? "نتيجة تدريبية — لا تغيّر درجتك المعتمدة في كشف الدرجات."
+                    : mastered
                     ? "تم حفظ تقرير الإنجاز والدرجات وتلخيصك تلقائياً في أرشيف الشهر الحالي."
-                    : `الأخطاء المسجلة (${capturedErrors.length}) أُضيفت لبنك أخطائك الشخصي للمراجعة.`}
+                    : `الأخطاء المسجلة (${capturedErrors.length}) أُضيفت لقائمة أخطائك للمراجعة.`}
                 </p>
               </div>
 

@@ -5,6 +5,7 @@ export type QuestionType = "mcq" | "tf" | "fill" | "order" | "meaning";
 export type QuestionDifficulty = "easy" | "medium" | "hard";
 export type ErrorCategory = "grammar" | "vocabulary" | "pronunciation" | "listening";
 export type StorySection = "world" | "sami" | "thriller" | "course_sim";
+export type FontScaleMode = "normal" | "large" | "xlarge";
 
 export interface UserAccount {
   code: string;
@@ -154,6 +155,10 @@ export interface LessonPackage {
     checksAr: string[];
   };
   reviewedByStaff?: boolean;
+  hiddenByStaff?: boolean;
+  scheduledPublishAt?: string;
+  maxQuizAttempts?: number;
+  storyGraded?: boolean;
 }
 
 export interface ErrorBankItem {
@@ -167,7 +172,7 @@ export interface ErrorBankItem {
   lessonId: string;
   lessonTitleAr: string;
   occurrences: number;
-  fixedCount: number; // reaches 2 => mastered
+  fixedCount: number; // reaches 3 => mastered
   mastered: boolean;
   lastSeenAt: string;
   nextReviewAt: string;
@@ -250,6 +255,11 @@ export interface LessonCompletionRecord {
   synced: boolean;
   srsNextDays: 1 | 3 | 7;
   srsNextDate: string;
+  attemptNumber?: number;
+  isPractice?: boolean;
+  countsForGrade?: boolean;
+  academicYear?: string;
+  archivedCohort?: boolean;
 }
 
 export type ArchiveItemType =
@@ -398,5 +408,8 @@ export interface EnglishLabState {
   grammarProgress?: Record<string, GrammarMasteryStatus>;
   voiceCheck?: VoiceCheckState;
   speechSpeed?: "slow" | "normal";
+  fontScale?: FontScaleMode;
+  lastBackupAt?: string;
+  academicYearLabel?: string;
   lastRecording?: LastRecordingSnapshot;
 }

@@ -1,13 +1,13 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import {
   ArrowLeft,
   ArrowRight,
-  BookOpen,
+  CalendarClock,
+  Check,
   CheckCircle2,
   Eye,
-  FileText,
+  Image as ImageIcon,
   Paperclip,
-  RotateCcw,
   Send,
   Sparkles,
   Upload,
@@ -15,6 +15,7 @@ import {
 import {
   CefrLevel,
   LessonPackage,
+  LessonQuestion,
   Subject,
   UserAccount,
 } from "../types/englishlab";
@@ -22,6 +23,16 @@ import {
   buildLocalFallbackLesson,
   hashString,
 } from "../services/geminiClient";
+import {
+  preprocessPageImage,
+} from "../services/imagePreprocessService";
+
+interface DetectedPageQuestion {
+  promptEn: string;
+  options?: string[];
+  correctAnswer?: string;
+  hasAnswer?: boolean;
+}
 
 interface CourseConverterPanelProps {
   user: UserAccount;
@@ -38,6 +49,8 @@ interface CourseConverterPanelProps {
 const SAMPLE_LECTURE = `Lecture 3: Modals of Obligation and Academic Advice.
 In academic writing and university seminars, modal verbs such as must, have to, and should express necessity and advice. Use 'must' for strong internal obligation or official university rules, as in 'Every student must submit the midterm report on time.' Use 'should' to give polite academic advice, such as 'You should review your pronunciation notes daily.' Remember that modal verbs are always followed by the base infinitive form without 'to' (except 'have to'). Never add -s or -ed to modal verbs.`;
 
+const UNREADABLE_AR_MSG = "هذه الصفحة ما انقرأت، جرّب صورة أوضح أو الصق نصها.";
+
 export const CourseConverterPanel: React.FC<CourseConverterPanelProps> = ({
   user,
   subjects,
@@ -49,21 +62,45 @@ export const CourseConverterPanel: React.FC<CourseConverterPanelProps> = ({
   onPublishLesson,
   onPreviewLesson,
 }) => {
-  const isHead = user.code === "HEAD-001" || user.isHeadOfDept === true || user.badges.includes("رئيس القسم");
+  const isHead =
+    user.code === "HEAD-001" ||
+    user.isHeadOfDept === true ||
+    user.badges.includes("رئيس القسم");
 
   // Doctors see their assigned subjects only; Head of Dept can see all subjects
   const availableSubjects = useMemo(() => {
     if (isHead) return subjects;
     return subjects.filter(
-      (s) => !user.assignedSubjectIds || user.assignedSubjectIds.includes(s.id)
+      (s) =>
+        s.doctorCode === user.code ||
+        s.doctorNameAr === user.nameAr ||
+        (user.assignedSubjectIds && user.assignedSubjectIds.includes(s.id))
     );
   }, [subjects, user, isHead]);
 
   const [step, setStep] = useState<1 | 2 | 3>(1);
 
-  const [subjectId, setSubjectId] = useState(availableSubjects[0]?.id || subjects[0]?.id || "");
+  const [subjectId, setSubjectId] = useState(
+    availableSubjects[0]?.id || subjects[0]?.id || ""
+  );
+
+  useEffect(() => {
+    if (
+      availableSubjects.length > 0 &&
+      !availableSubjects.some((s) => s.id === subjectId)
+    ) {
+      const first = availableSubjects[0];
+      setSubjectId(first.id);
+      setYear(first.year);
+      setSemester(first.semester);
+      setCefr(first.cefrTarget);
+    }
+  }, [availableSubjects, subjectId]);
+
   const selectedSubject =
-    availableSubjects.find((s) => s.id === subjectId) || availableSubjects[0] || subjects[0];
+    availableSubjects.find((s) => s.id === subjectId) ||
+    availableSubjects[0] ||
+    subjects[0];
 
   const [year, setYear] = useState<1 | 2 | 3 | 4>(selectedSubject?.year || 1);
   const [semester, setSemester] = useState<1 | 2>(selectedSubject?.semester || 1);
@@ -71,7 +108,7 @@ export const CourseConverterPanel: React.FC<CourseConverterPanelProps> = ({
   const [unitTitleAr, setUnitTitleAr] = useState("");
   const [difficulty, setDifficulty] = useState("متدرجة (4 سهل + 4 متوسط + 2 صعب)");
 
-  // File Upload & Raw Text State
+  // File Upload & Raw Text & OCR Review State
   const [selectedFileMeta, setSelectedFileMeta] = useState<{
     name: string;
     sizeKb: number;
@@ -79,24 +116,126 @@ export const CourseConverterPanel: React.FC<CourseConverterPanelProps> = ({
   } | null>(null);
   const [rawText, setRawText] = useState("");
   const [fileReadNotice, setFileReadNotice] = useState<string | null>(null);
+  const [extractingPage, setExtractingPage] = useState(false);
+  const [enhancedPreviewUrl, setEnhancedPreviewUrl] = useState<string | null>(null);
+  const [imageAdjustments, setImageAdjustments] = useState<string[]>([]);
+  const [uncertainWords, setUncertainWords] = useState<string[]>([]);
+  const [editingUncertainWord, setEditingUncertainWord] = useState<string | null>(null);
+  const [uncertainReplacement, setUncertainReplacement] = useState("");
+  const [detectedQuestions, setDetectedQuestions] = useState<DetectedPageQuestion[]>([]);
+
+  // Step 3 Publish Scheduling & Quiz Attempts
+  const [publishMode, setPublishMode] = useState<"now" | "schedule">("now");
+  const [scheduledDateTime, setScheduledDateTime] = useState(() => {
+    const d = new Date(Date.now() + 24 * 60 * 60 * 1000);
+    d.setMinutes(0, 0, 0);
+    const pad = (n: number) => String(n).padStart(2, "0");
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(
+      d.getHours()
+    )}:00`;
+  });
+  const [maxQuizAttempts, setMaxQuizAttempts] = useState<number>(2);
 
   const [converting, setConverting] = useState(false);
   const [statusNotice, setStatusNotice] = useState<string | null>(null);
   const [draftLesson, setDraftLesson] = useState<LessonPackage | null>(null);
   const [publishedDone, setPublishedDone] = useState(false);
 
-  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const resetFileState = () => {
+    setFileReadNotice(null);
+    setEnhancedPreviewUrl(null);
+    setImageAdjustments([]);
+    setUncertainWords([]);
+    setEditingUncertainWord(null);
+    setUncertainReplacement("");
+    setDetectedQuestions([]);
+  };
+
+  const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    e.target.value = "";
     if (!file) return;
 
+    resetFileState();
     setSelectedFileMeta({
       name: file.name,
       sizeKb: Math.max(1, Math.round(file.size / 1024)),
       type: file.type || "file",
     });
-    setFileReadNotice(null);
 
-    const ext = file.name.split(".").pop()?.toLowerCase();
+    const ext = file.name.split(".").pop()?.toLowerCase() || "";
+    const isImage =
+      file.type.startsWith("image/") ||
+      ["jpg", "jpeg", "png", "webp", "bmp", "heic"].includes(ext);
+
+    if (isImage) {
+      setExtractingPage(true);
+      try {
+        const prep = await preprocessPageImage(file);
+        setEnhancedPreviewUrl(prep.enhancedDataUrl);
+        setImageAdjustments(prep.adjustmentsAr);
+
+        if (prep.isTooBlank) {
+          setFileReadNotice(UNREADABLE_AR_MSG);
+          setExtractingPage(false);
+          return;
+        }
+
+        if (!isOnline) {
+          setFileReadNotice(
+            "تم تحسين الصورة وحفظها، لكن استخراج النص التلقائي يحتاج اتصالاً بالإنترنت. يمكنك لصق النص في المربع أدناه."
+          );
+          setExtractingPage(false);
+          return;
+        }
+
+        const resp = await fetch("/api/gemini/extract-page", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            imageBase64: prep.base64,
+            mimeType: prep.mimeType,
+          }),
+        });
+
+        if (!resp.ok) {
+          const errData = await resp.json().catch(() => ({}));
+          if (errData.error === "NO_API_KEY") {
+            setFileReadNotice(
+              "تم تجهيز وتحسين صورة الصفحة. الصق نص الصفحة في المربع أدناه للمراجعة والتحويل."
+            );
+          } else {
+            setFileReadNotice(UNREADABLE_AR_MSG);
+          }
+          setExtractingPage(false);
+          return;
+        }
+
+        const data = await resp.json();
+        if (!data.readable || !String(data.extractedText || "").trim()) {
+          setFileReadNotice(UNREADABLE_AR_MSG);
+        } else {
+          setRawText(String(data.extractedText).trim());
+          setUncertainWords(
+            Array.isArray(data.uncertainWords)
+              ? data.uncertainWords.map((w: unknown) => String(w).trim()).filter(Boolean)
+              : []
+          );
+          setDetectedQuestions(
+            Array.isArray(data.detectedQuestions) ? data.detectedQuestions : []
+          );
+          setStatusNotice(
+            "تم استخراج النص من الصفحة بعد تحسين الإضاءة والميلان. راجعه أو صحّح الكلمات المظللة ثم اضغط التالي."
+          );
+        }
+      } catch {
+        setFileReadNotice(UNREADABLE_AR_MSG);
+      } finally {
+        setExtractingPage(false);
+      }
+      return;
+    }
+
     if (ext === "txt" || ext === "md") {
       const reader = new FileReader();
       reader.onload = () => {
@@ -106,16 +245,18 @@ export const CourseConverterPanel: React.FC<CourseConverterPanelProps> = ({
       };
       reader.readAsText(file);
     } else {
-      // For PDF, Word docx, images: attempt readable text extraction, otherwise clear Arabic fallback
       const reader = new FileReader();
       reader.onload = () => {
         const text = typeof reader.result === "string" ? reader.result : "";
-        const printable = text.replace(/[^\x20-\x7E\u0600-\u06FF\n\r\t]/g, " ").replace(/\s{3,}/g, " ").trim();
+        const printable = text
+          .replace(/[^\x20-\x7E\u0600-\u06FF\n\r\t]/g, " ")
+          .replace(/\s{3,}/g, " ")
+          .trim();
         if (printable.length > 60 && !printable.startsWith("%PDF") && !printable.includes("PK")) {
           setRawText(printable);
         } else {
           setFileReadNotice(
-            "تعذّر استخراج النص تلقائياً من هذا الملف لأن تنسيقه مصوّر أو منسّق. تم حفظ الملف بنجاح، ويمكنك نسخ النص المهم ولصقه في المربع أدناه للمتابعة."
+            "تعذّر استخراج النص تلقائياً من هذا الملف لأن تنسيقه منسّق أو مصوّر. تم حفظ الملف بنجاح، ويمكنك نسخ النص ولصقه في المربع أدناه للمتابعة."
           );
         }
       };
@@ -126,7 +267,74 @@ export const CourseConverterPanel: React.FC<CourseConverterPanelProps> = ({
       };
       reader.readAsText(file);
     }
-    e.target.value = "";
+  };
+
+  const applyUncertainCorrection = (oldWord: string, newWord: string) => {
+    const cleanNew = newWord.trim();
+    if (cleanNew && cleanNew !== oldWord) {
+      const escaped = oldWord.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      const regex = new RegExp(`\\b${escaped}\\b`, "gi");
+      setRawText((prev) => prev.replace(regex, cleanNew));
+    }
+    setUncertainWords((prev) => prev.filter((w) => w.toLowerCase() !== oldWord.toLowerCase()));
+    setEditingUncertainWord(null);
+    setUncertainReplacement("");
+  };
+
+  const confirmUncertainWord = (word: string) => {
+    setUncertainWords((prev) => prev.filter((w) => w.toLowerCase() !== word.toLowerCase()));
+    if (editingUncertainWord?.toLowerCase() === word.toLowerCase()) {
+      setEditingUncertainWord(null);
+      setUncertainReplacement("");
+    }
+  };
+
+  const mergeDetectedQuestionsIntoLesson = (lesson: LessonPackage): LessonPackage => {
+    if (detectedQuestions.length === 0) return lesson;
+    const mapped: LessonQuestion[] = detectedQuestions
+      .filter((dq) => dq.promptEn && dq.promptEn.trim().length > 3)
+      .map((dq, idx) => {
+        const opts =
+          Array.isArray(dq.options) && dq.options.length >= 2
+            ? dq.options
+            : dq.correctAnswer
+            ? [dq.correctAnswer, "Not mentioned", "None of the above"]
+            : ["True", "False"];
+        const correct =
+          dq.correctAnswer && dq.correctAnswer.trim() ? dq.correctAnswer.trim() : opts[0];
+        if (!opts.includes(correct)) {
+          opts[0] = correct;
+        }
+        return {
+          id: `page-q-${idx + 1}`,
+          type: opts.length === 2 && opts.includes("True") ? "tf" : "mcq",
+          difficulty: "medium",
+          errorCategory: "grammar",
+          promptEn: dq.promptEn.trim(),
+          promptAr: "سؤال مستخرج من صفحة المادة:",
+          options: opts,
+          correctAnswer: correct,
+          hintAr: "راجع نص الصفحة المستخرج لتأكيد الإجابة.",
+          explanationAr: dq.hasAnswer
+            ? `الإجابة المعتمدة من الصفحة هي: ${correct}`
+            : `الإجابة الصحيحة: ${correct}`,
+          similarQuestion: {
+            promptEn: dq.promptEn.trim(),
+            options: opts,
+            correctAnswer: correct,
+            explanationAr: dq.hasAnswer
+              ? `الإجابة المعتمدة من الصفحة هي: ${correct}`
+              : `الإجابة الصحيحة: ${correct}`,
+          },
+        };
+      });
+
+    if (mapped.length === 0) return lesson;
+    const combined = [...mapped, ...lesson.questions].slice(0, Math.max(10, mapped.length));
+    return {
+      ...lesson,
+      questions: combined,
+    };
   };
 
   const handleConvert = async () => {
@@ -139,13 +347,15 @@ export const CourseConverterPanel: React.FC<CourseConverterPanelProps> = ({
     setPublishedDone(false);
     setStatusNotice(null);
 
-    // Save raw lecture text automatically to current month's archive first
     const unitLabel = unitTitleAr.trim() || `${selectedSubject.nameEn} - نص المادة الأصلي`;
     onSaveRawToArchive(rawText, selectedSubject, unitLabel);
 
     const cacheKey = `conv_${selectedSubject.id}_${cefr}_${hashString(rawText.trim())}`;
-    if (geminiCache[cacheKey]) {
-      const cachedLesson = geminiCache[cacheKey] as LessonPackage;
+    if (geminiCache[cacheKey] && detectedQuestions.length === 0) {
+      const cachedLesson = {
+        ...(geminiCache[cacheKey] as LessonPackage),
+        maxQuizAttempts,
+      };
       onConsumeGeminiQuota(cacheKey, cachedLesson, true);
       setDraftLesson(cachedLesson);
       setStatusNotice("تم تجهيز الدرس بنجاح من النسخة المحفوظة مسبقاً.");
@@ -173,7 +383,7 @@ export const CourseConverterPanel: React.FC<CourseConverterPanelProps> = ({
         if (resp.ok) {
           const data = await resp.json();
           const g = data.lesson;
-          const packaged: LessonPackage = {
+          const packaged: LessonPackage = mergeDetectedQuestionsIntoLesson({
             id: `les-gem-${Date.now().toString(36)}`,
             kind: "curriculum",
             subjectId: selectedSubject.id,
@@ -192,6 +402,7 @@ export const CourseConverterPanel: React.FC<CourseConverterPanelProps> = ({
             version: 1,
             bundleSizeKb: 43,
             unlockedByDefault: true,
+            maxQuizAttempts,
             rawSourceText: rawText,
             listeningPassage: g.listeningPassage,
             listeningSentences: g.listeningSentences || [],
@@ -228,7 +439,7 @@ export const CourseConverterPanel: React.FC<CourseConverterPanelProps> = ({
               explanationAr: String(q.explanationAr || ""),
               similarQuestion: q.similarQuestion as LessonPackage["questions"][0]["similarQuestion"],
             })),
-          };
+          });
           onConsumeGeminiQuota(cacheKey, packaged, false);
           setDraftLesson(packaged);
           setStatusNotice("تم تجهيز الدرس التفاعلي بنجاح! راجع المحتوى ثم اعتمده للنشر.");
@@ -241,17 +452,20 @@ export const CourseConverterPanel: React.FC<CourseConverterPanelProps> = ({
       }
     }
 
-    const fallback = buildLocalFallbackLesson({
-      rawText,
-      subjectId: selectedSubject.id,
-      subjectName: selectedSubject.nameEn,
-      year,
-      semester,
-      cefrLevel: cefr,
-      difficulty,
-      questionTypes: ["mcq", "tf", "fill", "order", "meaning"],
-      authorCode: user.code,
-      authorNameAr: user.nameAr,
+    const fallback = mergeDetectedQuestionsIntoLesson({
+      ...buildLocalFallbackLesson({
+        rawText,
+        subjectId: selectedSubject.id,
+        subjectName: selectedSubject.nameEn,
+        year,
+        semester,
+        cefrLevel: cefr,
+        difficulty,
+        questionTypes: ["mcq", "tf", "fill", "order", "meaning"],
+        authorCode: user.code,
+        authorNameAr: user.nameAr,
+      }),
+      maxQuizAttempts,
     });
     if (unitTitleAr.trim()) {
       fallback.titleAr = unitTitleAr.trim();
@@ -268,6 +482,85 @@ export const CourseConverterPanel: React.FC<CourseConverterPanelProps> = ({
     setStep(3);
   };
 
+  // Highlight uncertain words interactively inside extracted text preview
+  const uncertainSet = useMemo(
+    () => new Set(uncertainWords.map((w) => w.toLowerCase())),
+    [uncertainWords]
+  );
+
+  const renderInteractiveHighlightedText = () => {
+    if (uncertainWords.length === 0) return null;
+    const parts = rawText.split(/([A-Za-z0-9'-]+)/);
+    return (
+      <div className="p-4 rounded-xl border border-amber-200 bg-amber-50/40 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+          <span className="font-bold text-amber-950">
+            كلمات تحتاج تأكيدك السريع ({uncertainWords.length}): اضغط أي كلمة مظللة لتعديلها أو تأكيدها
+          </span>
+          <button
+            type="button"
+            onClick={() => {
+              setUncertainWords([]);
+              setEditingUncertainWord(null);
+            }}
+            className="text-xs font-bold text-emerald-800 hover:underline"
+          >
+            اعتماد جميع الكلمات كما هي
+          </button>
+        </div>
+
+        <div className="p-3 rounded-xl bg-white border border-slate-200 font-en text-xs leading-relaxed text-slate-800 max-h-44 overflow-y-auto whitespace-pre-wrap" dir="ltr">
+          {parts.map((part, i) => {
+            const isUncertain =
+              /^[A-Za-z0-9'-]+$/.test(part) && uncertainSet.has(part.toLowerCase());
+            if (!isUncertain) return <span key={i}>{part}</span>;
+            return (
+              <button
+                key={i}
+                type="button"
+                onClick={() => {
+                  setEditingUncertainWord(part);
+                  setUncertainReplacement(part);
+                }}
+                className="inline px-1 mx-0.5 rounded bg-amber-100 border-b-2 border-amber-400 text-amber-950 font-bold hover:bg-amber-200"
+              >
+                {part}
+              </button>
+            );
+          })}
+        </div>
+
+        {editingUncertainWord && (
+          <div className="p-3 rounded-xl bg-white border border-amber-300 flex flex-wrap items-center gap-2 text-xs">
+            <span className="font-bold text-slate-700">تعديل الكلمة:</span>
+            <input
+              type="text"
+              value={uncertainReplacement}
+              onChange={(e) => setUncertainReplacement(e.target.value)}
+              className="px-3 py-1.5 rounded-lg border border-slate-300 font-en text-xs font-bold text-[#0F294A]"
+              dir="ltr"
+            />
+            <button
+              type="button"
+              onClick={() => applyUncertainCorrection(editingUncertainWord, uncertainReplacement)}
+              className="px-3 py-1.5 rounded-lg bg-[#0F294A] text-white font-bold"
+            >
+              تطبيق التصحيح
+            </button>
+            <button
+              type="button"
+              onClick={() => confirmUncertainWord(editingUncertainWord)}
+              className="px-3 py-1.5 rounded-lg border border-emerald-300 bg-emerald-50 text-emerald-800 font-bold flex items-center gap-1"
+            >
+              <Check className="w-3.5 h-3.5" />
+              صحيحة كما هي
+            </button>
+          </div>
+        )}
+      </div>
+    );
+  };
+
   return (
     <div className="space-y-6">
       {/* Header & Title */}
@@ -279,7 +572,7 @@ export const CourseConverterPanel: React.FC<CourseConverterPanelProps> = ({
               رفع مادتي (لمادتك فقط)
             </h2>
             <p className="text-xs text-slate-500 mt-0.5">
-              المحتوى العلمي لا يتغير 100% — يتحول في 3 خطوات بسيطة إلى وحدة تفاعلية خفيفة تذاكر أوفلاين.
+              المحتوى العلمي لا يتغير 100% — يتحول في 3 خطوات بسيطة إلى وحدة تفاعلية خفيفة تذاكر دون إنترنت.
             </p>
           </div>
           <span className="text-xs font-semibold text-[#0F294A] bg-slate-100 px-3.5 py-1.5 rounded-xl tabular-nums">
@@ -450,13 +743,13 @@ export const CourseConverterPanel: React.FC<CourseConverterPanelProps> = ({
         </div>
       )}
 
-      {/* ================= STEP 2: FILE UPLOAD & TEXT ================= */}
+      {/* ================= STEP 2: FILE UPLOAD & PHOTO REVIEW ================= */}
       {step === 2 && (
         <div className="rounded-2xl border border-slate-200 bg-white p-5 sm:p-6 space-y-5">
           <div className="border-b border-slate-100 pb-3">
             <h3 className="text-base font-bold text-[#0F294A]">الخطوة 2: رفع ملف المادة أو لصق النص</h3>
             <p className="text-xs text-slate-500 mt-0.5">
-              ارفع ملف المادة الخاص بك (PDF، Word، نصوص، أو صور صفحات) أو الصق نص المحاضرة مباشرة.
+              ارفع ملف المادة أو صور صفحات الكتاب بإضاءتها الطبيعية — يعدّل النظام الميلان والإضاءة تلقائياً ويستخرج النص والأسئلة.
             </p>
           </div>
 
@@ -481,28 +774,59 @@ export const CourseConverterPanel: React.FC<CourseConverterPanelProps> = ({
                   رفع ملف المادة
                 </div>
                 <div className="text-xs text-slate-500 mt-1">
-                  يقبل PDF و Word و txt و md وصور صفحات المحاضرة
+                  يقبل PDF و Word و txt و md وصور صفحات المحاضرة (حتى المائلة أو الداكنة قليلاً)
                 </div>
               </div>
             </label>
           </div>
 
+          {extractingPage && (
+            <div className="p-4 rounded-xl border border-blue-200 bg-blue-50 text-xs font-bold text-[#0F294A]">
+              جارٍ معالجة الصورة وتحسين الإضاءة والميلان واستخراج النص والأسئلة...
+            </div>
+          )}
+
           {/* Chosen File Card */}
           {selectedFileMeta && (
-            <div className="p-4 rounded-xl border border-emerald-200 bg-emerald-50/70 flex flex-wrap items-center justify-between gap-3 text-xs">
-              <div className="flex items-center gap-2.5">
-                <Paperclip className="w-5 h-5 text-emerald-700 shrink-0" />
-                <div>
-                  <div className="font-bold text-slate-900">{selectedFileMeta.name}</div>
-                  <div className="text-slate-500 tabular-nums">الحجم: {selectedFileMeta.sizeKb} كيلوبايت</div>
+            <div className="p-4 rounded-xl border border-emerald-200 bg-emerald-50/70 space-y-3 text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-2.5">
+                  <Paperclip className="w-5 h-5 text-emerald-700 shrink-0" />
+                  <div>
+                    <div className="font-bold text-slate-900">{selectedFileMeta.name}</div>
+                    <div className="text-slate-500 tabular-nums">
+                      الحجم: {selectedFileMeta.sizeKb} كيلوبايت
+                    </div>
+                  </div>
                 </div>
+                <label
+                  htmlFor="course-file-input"
+                  className="cursor-pointer px-3.5 py-1.5 rounded-lg border border-slate-300 bg-white font-semibold text-slate-700 hover:bg-slate-50"
+                >
+                  تغيير الملف
+                </label>
               </div>
-              <label
-                htmlFor="course-file-input"
-                className="cursor-pointer px-3.5 py-1.5 rounded-lg border border-slate-300 bg-white font-semibold text-slate-700 hover:bg-slate-50"
-              >
-                تغيير الملف
-              </label>
+
+              {enhancedPreviewUrl && (
+                <div className="pt-2 border-t border-emerald-200/70 flex flex-wrap items-start gap-3">
+                  <img
+                    src={enhancedPreviewUrl}
+                    alt="الصفحة بعد التحسين التلقائي"
+                    className="w-24 h-28 object-cover rounded-lg border border-slate-300 bg-white shrink-0"
+                  />
+                  <div className="space-y-1">
+                    <div className="font-bold text-emerald-900 flex items-center gap-1.5">
+                      <ImageIcon className="w-4 h-4" />
+                      معالجة الصفحة تلقائياً:
+                    </div>
+                    <ul className="text-[11px] text-slate-700 space-y-0.5">
+                      {imageAdjustments.map((adj, i) => (
+                        <li key={i}>• {adj}</li>
+                      ))}
+                    </ul>
+                  </div>
+                </div>
+              )}
             </div>
           )}
 
@@ -512,11 +836,25 @@ export const CourseConverterPanel: React.FC<CourseConverterPanelProps> = ({
             </div>
           )}
 
-          {/* Textarea for Raw Text */}
+          {/* Uncertain words highlight & quick confirm/edit */}
+          {renderInteractiveHighlightedText()}
+
+          {detectedQuestions.length > 0 && (
+            <div className="p-3.5 rounded-xl border border-emerald-200 bg-emerald-50/60 text-xs space-y-1">
+              <div className="font-bold text-emerald-900">
+                تم اكتشاف {detectedQuestions.length} أسئلة في الصفحة المرفوعة
+              </div>
+              <div className="text-slate-600">
+                ستُدمج هذه الأسئلة تلقائياً داخل اختبار الدرس مع إجاباتها المستخرجة.
+              </div>
+            </div>
+          )}
+
+          {/* Textarea for Raw Text Review / Paste */}
           <div className="space-y-2">
             <div className="flex items-center justify-between">
               <label className="text-xs font-bold text-slate-700">
-                أو لصق النص يدوياً للمراجعة قبل التحويل:
+                النص المستخرج للمراجعة والتعديل (أو الصق النص يدوياً):
               </label>
               <button
                 type="button"
@@ -532,6 +870,7 @@ export const CourseConverterPanel: React.FC<CourseConverterPanelProps> = ({
               onChange={(e) => setRawText(e.target.value)}
               placeholder="الصق نص المحاضرة هنا بالإنجليزية مع أي شروحات أو أمثلة..."
               className="w-full p-4 rounded-2xl border border-slate-300 font-en text-sm text-slate-800 bg-slate-50/50 focus:outline-none focus:border-[#0F294A]"
+              dir="ltr"
             />
           </div>
 
@@ -548,26 +887,26 @@ export const CourseConverterPanel: React.FC<CourseConverterPanelProps> = ({
 
             <button
               type="button"
-              disabled={converting || rawText.trim().length < 15}
+              disabled={converting || extractingPage || rawText.trim().length < 15}
               onClick={handleConvert}
               className="min-h-[48px] px-7 py-2.5 rounded-xl bg-emerald-700 text-white text-xs font-bold hover:bg-emerald-800 disabled:opacity-40 flex items-center gap-2 shadow-sm"
             >
               <Sparkles className="w-4 h-4" />
-              <span>{converting ? "جارٍ التجهيز والتحويل..." : "التالي: تجهيز وتحويل الدرس"}</span>
+              <span>{converting ? "جارٍ التجهيز والتحويل..." : "التالي: مراجعة ونشر"}</span>
               <ArrowLeft className="w-4 h-4" />
             </button>
           </div>
         </div>
       )}
 
-      {/* ================= STEP 3: REVIEW & PUBLISH ================= */}
+      {/* ================= STEP 3: REVIEW & PUBLISH / SCHEDULE ================= */}
       {step === 3 && draftLesson && (
         <div className="rounded-2xl border border-slate-200 bg-white p-5 sm:p-6 space-y-5">
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-3">
             <div>
               <h3 className="text-base font-bold text-[#0F294A]">الخطوة 3: مراجعة واعتماد الوحدة</h3>
               <p className="text-xs text-slate-500 mt-0.5">
-                تم استخراج النص والمفردات والقواعد والأسئلة. راجع واعتمد الدرس لفتحه لطلاب دفعتك.
+                تم استخراج النص والمفردات والقواعد والأسئلة. حدد وقت النشر وعدد المحاولات ثم اعتمد الدرس.
               </p>
             </div>
 
@@ -578,20 +917,90 @@ export const CourseConverterPanel: React.FC<CourseConverterPanelProps> = ({
                 className="min-h-[42px] px-4 py-2 rounded-xl border border-slate-300 bg-white text-xs font-semibold text-[#0F294A] hover:bg-slate-50 flex items-center gap-1.5"
               >
                 <Eye className="w-4 h-4" />
-                معاينة الدرس التفاعلي
+                معاينة الدرس
               </button>
               <button
                 type="button"
                 disabled={publishedDone}
                 onClick={() => {
-                  onPublishLesson(draftLesson);
+                  const finalPublishLesson: LessonPackage = {
+                    ...draftLesson,
+                    maxQuizAttempts,
+                    scheduledPublishAt:
+                      publishMode === "schedule" && scheduledDateTime
+                        ? new Date(scheduledDateTime).toISOString()
+                        : undefined,
+                  };
+                  onPublishLesson(finalPublishLesson);
                   setPublishedDone(true);
                 }}
                 className="min-h-[42px] px-5 py-2 rounded-xl bg-emerald-700 text-white text-xs font-bold hover:bg-emerald-800 disabled:opacity-50 flex items-center gap-1.5 shadow-sm"
               >
                 <Send className="w-4 h-4" />
-                {publishedDone ? "تم الاعتماد والنشر بنجاح!" : "اعتماد ونشر الوحدة للطلاب"}
+                {publishedDone
+                  ? publishMode === "schedule"
+                    ? "تمت جدولة النشر!"
+                    : "تم النشر بنجاح!"
+                  : publishMode === "schedule"
+                  ? "اعتماد وجدولة النشر"
+                  : "اعتماد ونشر الآن"}
               </button>
+            </div>
+          </div>
+
+          {/* Publish Timing & Attempts Controls */}
+          <div className="p-4 rounded-xl border border-slate-200 bg-slate-50 grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
+            <div className="space-y-2">
+              <div className="font-bold text-[#0F294A] flex items-center gap-1.5">
+                <CalendarClock className="w-4 h-4 text-emerald-700" />
+                توقيت النشر للطلاب:
+              </div>
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={() => setPublishMode("now")}
+                  className={`px-3 py-1.5 rounded-lg border font-bold ${
+                    publishMode === "now"
+                      ? "bg-[#0F294A] border-[#0F294A] text-white"
+                      : "bg-white border-slate-300 text-slate-700"
+                  }`}
+                >
+                  النشر الآن
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPublishMode("schedule")}
+                  className={`px-3 py-1.5 rounded-lg border font-bold ${
+                    publishMode === "schedule"
+                      ? "bg-[#0F294A] border-[#0F294A] text-white"
+                      : "bg-white border-slate-300 text-slate-700"
+                  }`}
+                >
+                  جدولة النشر بتاريخ ووقت المحاضرة
+                </button>
+              </div>
+              {publishMode === "schedule" && (
+                <input
+                  type="datetime-local"
+                  value={scheduledDateTime}
+                  onChange={(e) => setScheduledDateTime(e.target.value)}
+                  className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white font-mono-num text-xs"
+                />
+              )}
+            </div>
+
+            <div className="space-y-2">
+              <div className="font-bold text-[#0F294A]">عدد محاولات الاختبار المعتمدة للدرجة:</div>
+              <select
+                value={maxQuizAttempts}
+                onChange={(e) => setMaxQuizAttempts(Number(e.target.value))}
+                className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white font-bold text-slate-800"
+              >
+                <option value={1}>محاولة واحدة معتمدة</option>
+                <option value={2}>محاولتان معتمدتان (وبعدها تدريب دون تغيير الدرجة)</option>
+                <option value={3}>3 محاولات معتمدة</option>
+                <option value={0}>تدريب مفتوح</option>
+              </select>
             </div>
           </div>
 
@@ -613,21 +1022,21 @@ export const CourseConverterPanel: React.FC<CourseConverterPanelProps> = ({
             </div>
             <div className="font-en text-xs text-slate-600">{draftLesson.titleEn}</div>
             <div className="text-[11px] text-slate-500">
-              {draftLesson.vocabulary.length} مفردات مستخرجة · {draftLesson.questions.length} أسئلة تدريبية · حفظ الأصل في الأرشيف
+              {draftLesson.vocabulary.length} مفردات مستخرجة · {draftLesson.questions.length} أسئلة · حفظ الأصل في الأرشيف
             </div>
           </div>
 
           {/* Listening & Reading Passage */}
           <div className="space-y-2">
             <div className="text-xs font-bold text-slate-700">مقطع الاستماع والقراءة:</div>
-            <div className="p-4 rounded-xl border border-slate-200 bg-white font-en text-xs leading-relaxed text-slate-800 max-h-48 overflow-y-auto">
+            <div className="p-4 rounded-xl border border-slate-200 bg-white font-en text-xs leading-relaxed text-slate-800 max-h-48 overflow-y-auto" dir="ltr">
               {draftLesson.listeningPassage}
             </div>
           </div>
 
           {/* Extracted Vocabulary Items */}
           <div className="space-y-2">
-            <div className="text-xs font-bold text-slate-700">المفردات الثماني المستخرجة:</div>
+            <div className="text-xs font-bold text-slate-700">المفردات المستخرجة:</div>
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
               {draftLesson.vocabulary.slice(0, 8).map((v) => (
                 <div key={v.id} className="p-2.5 rounded-lg border border-slate-200 bg-slate-50 text-xs">
@@ -663,6 +1072,7 @@ export const CourseConverterPanel: React.FC<CourseConverterPanelProps> = ({
                 setDraftLesson(null);
                 setRawText("");
                 setSelectedFileMeta(null);
+                resetFileState();
                 setPublishedDone(false);
                 setStep(1);
               }}

@@ -44,6 +44,14 @@ const STATUS_LABELS: Record<DictionaryMasteryStatus, string> = {
   mastered: "أتقنتها",
 };
 
+const LEVEL_ARABIC: Record<string, string> = {
+  A1: "مبتدئ",
+  A2: "مبتدئ متقدم",
+  B1: "متوسط",
+  B2: "فوق المتوسط",
+  C1: "متقدم",
+};
+
 export const UnifiedWordCard: React.FC<UnifiedWordCardProps> = ({
   item,
   defaultAccent = "en-US",
@@ -152,18 +160,20 @@ export const UnifiedWordCard: React.FC<UnifiedWordCardProps> = ({
         <div className="text-[11px] text-slate-500 flex flex-wrap items-center gap-1.5">
           <span className="font-semibold text-[#0F294A]">{YEAR_LABELS[item.year]}</span>
           <span aria-hidden="true">·</span>
-          <span className="font-en font-semibold text-emerald-700">{item.cefr}</span>
+          <span className="font-semibold text-emerald-700">
+            {LEVEL_ARABIC[item.cefr] || item.cefr}
+          </span>
           <span aria-hidden="true">·</span>
           <span>الحالة: {STATUS_LABELS[item.masteryStatus]}</span>
           {item.hasError && (
             <>
               <span aria-hidden="true">·</span>
-              <span className="font-semibold text-amber-700">مرتبطة ببنك أخطائي</span>
+              <span className="font-semibold text-amber-700">مرتبطة بأخطائي</span>
             </>
           )}
         </div>
 
-        {/* Collocation Ready Phrase (Clickable + US/UK) */}
+        {/* Ready Phrase (Clickable + US/UK) */}
         <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 flex flex-wrap items-center justify-between gap-2">
           <button
             type="button"
@@ -174,7 +184,7 @@ export const UnifiedWordCard: React.FC<UnifiedWordCardProps> = ({
             title="اضغط لسماع العبارة"
           >
             <div className="text-[11px] font-bold text-[#0F294A]">
-              عبارة جاهزة (Collocation)
+              عبارة جاهزة للاستخدام
             </div>
             <div className="font-en text-sm font-semibold text-slate-900 hover:text-emerald-700">
               {item.collocationEn}
@@ -257,7 +267,7 @@ export const UnifiedWordCard: React.FC<UnifiedWordCardProps> = ({
             {item.savedByStudent ? (
               <span className="min-h-[38px] px-3 py-1.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-semibold flex items-center gap-1 whitespace-nowrap">
                 <CheckCircle2 className="w-3.5 h-3.5" />
-                في مراجعتي
+                محفوظة في كلماتي
               </span>
             ) : (
               <button
@@ -266,7 +276,7 @@ export const UnifiedWordCard: React.FC<UnifiedWordCardProps> = ({
                 className="min-h-[38px] px-3 py-1.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap"
               >
                 <Plus className="w-3.5 h-3.5" />
-                أضف لمراجعتي
+                حفظ في كلماتي
               </button>
             )}
           </div>

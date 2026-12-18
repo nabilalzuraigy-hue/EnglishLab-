@@ -1,47 +1,66 @@
 import React, { useState } from "react";
-import { Download, Smartphone, X } from "lucide-react";
+import { CheckCircle2, Download, Smartphone, X } from "lucide-react";
 import { usePWAInstall } from "../hooks/usePWAInstall";
 
-export const PWAInstallButton: React.FC = () => {
+interface PWAInstallButtonProps {
+  variant?: "header" | "card" | "login";
+}
+
+export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
+  variant = "header",
+}) => {
   const { isInstallable, isInstalled, isIOS, install } = usePWAInstall();
   const [showGuide, setShowGuide] = useState(false);
 
   if (isInstalled) {
-    return null;
-  }
-
-  if (isInstallable) {
+    if (variant === "header") return null;
     return (
-      <button
-        type="button"
-        onClick={() => void install()}
-        className="min-h-[36px] px-3 py-1.5 rounded-xl border border-emerald-200 bg-emerald-50 text-emerald-900 text-xs font-semibold hover:bg-emerald-100 whitespace-nowrap shrink-0 flex items-center gap-1.5"
-      >
-        <Download className="w-3.5 h-3.5" />
-        <span>تثبيت التطبيق</span>
-      </button>
+      <div className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-emerald-200 bg-emerald-50 text-emerald-800 text-xs font-bold">
+        <CheckCircle2 className="w-4 h-4 shrink-0" />
+        <span>التطبيق مثبّت على شاشة جوالك</span>
+      </div>
     );
   }
+
+  const handleClick = async () => {
+    if (isInstallable) {
+      const accepted = await install();
+      if (!accepted) setShowGuide(true);
+    } else {
+      setShowGuide(true);
+    }
+  };
+
+  const buttonClass =
+    variant === "login"
+      ? "w-full min-h-[44px] px-4 py-2.5 rounded-2xl border border-emerald-300 bg-emerald-50 text-emerald-900 text-xs font-bold hover:bg-emerald-100 flex items-center justify-center gap-2 transition-colors"
+      : variant === "card"
+      ? "w-full sm:w-auto min-h-[42px] px-5 py-2 rounded-xl border border-emerald-300 bg-emerald-50 text-emerald-900 text-xs font-bold hover:bg-emerald-100 flex items-center justify-center gap-2 transition-colors"
+      : "min-h-[36px] px-3 py-1.5 rounded-xl border border-emerald-200 bg-emerald-50 text-emerald-900 text-xs font-semibold hover:bg-emerald-100 whitespace-nowrap shrink-0 flex items-center gap-1.5";
 
   return (
     <>
       <button
         type="button"
-        onClick={() => setShowGuide(true)}
-        className="min-h-[36px] px-3 py-1.5 rounded-xl border border-slate-200 bg-white text-[#0F294A] text-xs font-semibold hover:bg-slate-50 whitespace-nowrap shrink-0 flex items-center gap-1.5"
-        title="إضافة لشاشة الجوال"
+        onClick={() => void handleClick()}
+        className={buttonClass}
+        title="تثبيت التطبيق على الشاشة الرئيسية"
       >
-        <Smartphone className="w-3.5 h-3.5 text-emerald-700" />
-        <span className="hidden sm:inline">أضف للشاشة</span>
+        {isInstallable ? (
+          <Download className="w-4 h-4 text-emerald-700 shrink-0" />
+        ) : (
+          <Smartphone className="w-4 h-4 text-emerald-700 shrink-0" />
+        )}
+        <span>ثبّت التطبيق</span>
       </button>
 
       {showGuide && (
         <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white w-full max-w-sm rounded-2xl border border-slate-200 p-5 space-y-3">
-            <div className="flex items-center justify-between">
+          <div className="bg-white w-full max-w-sm rounded-2xl border border-slate-200 p-5 space-y-3 text-right">
+            <div className="flex items-center justify-between gap-2">
               <h3 className="text-base font-bold text-[#0F294A] flex items-center gap-2">
-                <Smartphone className="w-4 h-4 text-emerald-700" />
-                تثبيت EnglishLab على الجوال (PWA)
+                <Smartphone className="w-4 h-4 text-emerald-700 shrink-0" />
+                تثبيت التطبيق على الشاشة الرئيسية
               </h3>
               <button
                 type="button"
@@ -54,14 +73,15 @@ export const PWAInstallButton: React.FC = () => {
             </div>
             {isIOS ? (
               <ol className="text-xs text-slate-700 space-y-2 leading-relaxed list-decimal pr-4">
-                <li>افتح التطبيق في متصفح Safari على iPhone أو iPad.</li>
-                <li>اضغط زر المشاركة <strong>Share</strong> أسفل الشاشة.</li>
-                <li>اختر <strong>إضافة إلى الشاشة الرئيسية (Add to Home Screen)</strong>.</li>
+                <li>اضغط على زر المشاركة في أسفل شاشة الجوال.</li>
+                <li>مرّر للأسفل واختر <strong>إضافة إلى الشاشة الرئيسية</strong>.</li>
+                <li>اضغط <strong>إضافة</strong> ليظهر التطبيق مع تطبيقات جوالك ويعمل دون إنترنت.</li>
               </ol>
             ) : (
               <ol className="text-xs text-slate-700 space-y-2 leading-relaxed list-decimal pr-4">
-                <li>من قائمة المتصفح (Chrome / Edge) أعلى أو أسفل الشاشة اختر <strong>تثبيت التطبيق</strong> أو <strong>الإضافة إلى الشاشة الرئيسية</strong>.</li>
-                <li>يعمل التطبيق بعد التثبيت أوفلاين بالكامل على جهازك مع حفظ الدروس والمفردات.</li>
+                <li>اضغط على قائمة المتصفح (الثلاث نقاط في أعلى أو أسفل الشاشة).</li>
+                <li>اختر <strong>تثبيت التطبيق</strong> أو <strong>إضافة إلى الشاشة الرئيسية</strong>.</li>
+                <li>بعد التثبيت يمكنك فتح دروسك المحفوظة والمذاكرة دون إنترنت في أي وقت.</li>
               </ol>
             )}
             <button

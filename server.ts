@@ -9,7 +9,7 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const app = express();
-app.use(express.json({ limit: "2mb" }));
+app.use(express.json({ limit: "12mb" }));
 
 const MODEL_NAME = "gemini-4-hydrogen";
 
@@ -54,7 +54,7 @@ app.post("/api/gemini/convert-course", async (req, res) => {
     const ai = getAiClient();
     if (!ai) {
       res.status(503).json({
-        error: "GEMINI_API_KEY غير مُهيأ على الخادم. يمكنك تفعيل المفتاح من Settings > Secrets.",
+        error: "الخدمة غير مفعلة حالياً على الخادم. يمكنك التحويل محلياً أو مراجعة الإدارة.",
         code: "NO_API_KEY",
       });
       return;
@@ -235,7 +235,7 @@ Requirements:
 
     const jsonText = interaction.output_text?.trim();
     if (!jsonText) {
-      res.status(502).json({ error: "لم يُرجع نموذج Gemini مخرجات نصية صالحة." });
+      res.status(502).json({ error: "لم يُرجع الخادم مخرجات نصية صالحة." });
       return;
     }
 
@@ -252,7 +252,7 @@ app.post("/api/gemini/grade-summary", async (req, res) => {
     const ai = getAiClient();
     if (!ai) {
       res.status(503).json({
-        error: "GEMINI_API_KEY غير مُهيأ على الخادم.",
+        error: "الخدمة غير مفعلة على الخادم حالياً.",
         code: "NO_API_KEY",
       });
       return;
@@ -316,7 +316,7 @@ app.post("/api/gemini/socratic-chat", async (req, res) => {
     const ai = getAiClient();
     if (!ai) {
       res.status(503).json({
-        error: "GEMINI_API_KEY غير مُهيأ على الخادم.",
+        error: "الخدمة غير مفعلة على الخادم حالياً.",
         code: "NO_API_KEY",
       });
       return;
@@ -397,7 +397,7 @@ app.post("/api/gemini/generate-story", async (req, res) => {
     const ai = getAiClient();
     if (!ai) {
       res.status(503).json({
-        error: "GEMINI_API_KEY غير مُهيأ على الخادم.",
+        error: "الخدمة غير مفعلة على الخادم حالياً.",
         code: "NO_API_KEY",
       });
       return;
@@ -694,6 +694,126 @@ Return valid JSON only.`;
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : "فشل توليد القصة";
     res.status(500).json({ error: message });
+  }
+});
+
+app.post("/api/gemini/extract-page", async (req, res) => {
+  try {
+    const ai = getAiClient();
+    const { imageBase64, mimeType } = req.body as {
+      imageBase64?: string;
+      mimeType?: string;
+    };
+
+    if (!imageBase64 || imageBase64.length < 100) {
+      res.status(400).json({
+        readable: false,
+        errorAr: "هذه الصفحة ما انقرأت، جرّب صورة أوضح أو الصق نصها.",
+      });
+      return;
+    }
+
+    if (!ai) {
+      res.status(503).json({
+        readable: false,
+        code: "NO_API_KEY",
+        errorAr: "قراءة الصور التلقائية غير مفعلة حالياً — الصق نص الصفحة بالأسفل للمتابعة.",
+      });
+      return;
+    }
+
+    const cleanBase64 = imageBase64.replace(/^data:image\/\w+;base64,/, "");
+    const interaction = await withTimeout(
+      ai.interactions.create({
+        model: MODEL_NAME,
+        input: [
+          {
+            type: "text",
+            text: `Extract the printed or handwritten academic English lecture text, exercises/questions, and answers (if shown on the page) from this textbook/notebook page photo.
+Be very forgiving of slight tilt, shadows, uneven lighting, or normal camera phone quality. Only set readable=false if the page is genuinely illegible/blank/completely blurred.
+If readable=true:
+1. Return the full clean passage text in "extractedText" (including questions/answers nicely formatted if present).
+2. In "uncertainWords", list up to 12 exact words from extractedText that looked slightly blurry, faint, or uncertain so the professor can tap and verify them quickly.
+3. In "detectedQuestions", extract any exercises/questions visible on the page with their options and answer if visible.`,
+          },
+          {
+            type: "image",
+            data: cleanBase64,
+            mime_type: mimeType || "image/jpeg",
+          },
+        ],
+        system_instruction:
+          "Extract all legible text from university page images accurately. Return valid JSON only.",
+        generation_config: { thinking_level: "low" },
+        store: false,
+        response_format: {
+          type: "text",
+          mime_type: "application/json",
+          schema: {
+            type: "object",
+            properties: {
+              readable: { type: "boolean" },
+              extractedText: { type: "string" },
+              uncertainWords: { type: "array", items: { type: "string" } },
+              hasAnswers: { type: "boolean" },
+              detectedQuestions: {
+                type: "array",
+                items: {
+                  type: "object",
+                  properties: {
+                    promptEn: { type: "string" },
+                    options: { type: "array", items: { type: "string" } },
+                    answer: { type: "string" },
+                  },
+                  required: ["promptEn", "options"],
+                },
+              },
+            },
+            required: ["readable", "extractedText", "uncertainWords", "hasAnswers", "detectedQuestions"],
+          },
+        },
+      }),
+      35000,
+      "extract-page"
+    );
+
+    const jsonText = interaction.output_text?.trim();
+    if (!jsonText) {
+      res.json({
+        readable: false,
+        errorAr: "هذه الصفحة ما انقرأت، جرّب صورة أوضح أو الصق نصها.",
+      });
+      return;
+    }
+
+    const parsed = JSON.parse(jsonText) as {
+      readable: boolean;
+      extractedText: string;
+      uncertainWords?: string[];
+      hasAnswers?: boolean;
+      detectedQuestions?: Array<{ promptEn: string; options: string[]; answer?: string }>;
+    };
+
+    if (!parsed.readable || !parsed.extractedText || parsed.extractedText.trim().length < 15) {
+      res.json({
+        readable: false,
+        errorAr: "هذه الصفحة ما انقرأت، جرّب صورة أوضح أو الصق نصها.",
+      });
+      return;
+    }
+
+    res.json({
+      readable: true,
+      extractedText: parsed.extractedText.trim(),
+      uncertainWords: Array.isArray(parsed.uncertainWords) ? parsed.uncertainWords : [],
+      hasAnswers: Boolean(parsed.hasAnswers),
+      detectedQuestions: Array.isArray(parsed.detectedQuestions) ? parsed.detectedQuestions : [],
+    });
+  } catch {
+    res.json({
+      readable: false,
+      errorAr: "هذه الصفحة ما انقرأت، جرّب صورة أوضح أو الصق نصها.",
+    });
   }
 });
 

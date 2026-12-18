@@ -21,6 +21,7 @@ import {
   DictionaryMasteryStatus,
   EnglishLabState,
   ErrorBankItem,
+  FontScaleMode,
   LastRecordingSnapshot,
   LessonCompletionRecord,
   LessonPackage,
@@ -99,6 +100,12 @@ export default function App() {
   useEffect(() => {
     saveState(state);
   }, [state]);
+
+  useEffect(() => {
+    const scale = state.fontScale || "normal";
+    document.documentElement.style.fontSize =
+      scale === "xlarge" ? "19px" : scale === "large" ? "17.5px" : "16px";
+  }, [state.fontScale]);
 
   useEffect(() => {
     void testFirestoreConnection().then(setFirebaseStatus);
@@ -484,7 +491,7 @@ export default function App() {
     showToast(
       !result.hasUK || result.ukHeardClearly === false
         ? "تم حفظ فحص الصوت: التطبيق يعمل بالصوت الأمريكي مؤقتاً مع توفر خطوات تنزيل البريطاني."
-        : "تم حفظ إعدادات الصوت والسرعة بنجاح (يعمل أوفلاين من جهازك)."
+        : "تم حفظ إعدادات الصوت والسرعة بنجاح (يعمل دون إنترنت من جهازك)."
     );
   };
 
@@ -530,8 +537,17 @@ export default function App() {
         };
       });
 
+      const countsForOfficialGrade =
+        record.countsForGrade !== false && !record.isPractice;
+
       const updatedCohort = prev.cohortStudents.map((st) => {
         if (st.code !== currentUser.code) return st;
+        if (!countsForOfficialGrade) {
+          return {
+            ...st,
+            xp: st.xp + xpEarned,
+          };
+        }
         return {
           ...st,
           xp: st.xp + xpEarned,
@@ -572,7 +588,9 @@ export default function App() {
       };
     });
     showToast(
-      record.mastered
+      record.isPractice || record.countsForGrade === false
+        ? `تم إتمام التدريب (${record.overallScore}%) دون تعديل الدرجة المعتمدة.`
+        : record.mastered
         ? `ممتاز! حققت ${record.overallScore}% وتم أرشفة الإنجاز في مجلد الشهر.`
         : `تم حفظ محاولتك (${record.overallScore}%) وإضافة الأخطاء لبنك أخطائك.`
     );
@@ -700,8 +718,12 @@ export default function App() {
             </button>
           </form>
 
+          <div className="pt-2">
+            <PWAInstallButton variant="login" />
+          </div>
+
           <div className="text-xs text-slate-500 border-t border-slate-100 pt-4 leading-relaxed">
-            كودك تستلمه من رئيس القسم. يعمل أوفلاين بالكامل على جوالك.
+            كودك تستلمه من رئيس القسم. يعمل دون إنترنت بالكامل على جوالك.
           </div>
         </div>
       </div>
@@ -847,7 +869,14 @@ export default function App() {
                   ? prev.downloadedLessonIds
                   : [...prev.downloadedLessonIds, lessonId],
               }));
-              showToast("تم حفظ حزمة الوحدة أوفلاين على جهازك بنجاح.");
+              showToast("تم الحفظ دون إنترنت على جهازك بنجاح.");
+            }}
+            onRemoveBundle={(lessonId) => {
+              setState((prev) => ({
+                ...prev,
+                downloadedLessonIds: prev.downloadedLessonIds.filter((id) => id !== lessonId),
+              }));
+              showToast("تم حذف الدرس من قائمة المحفوظ دون إنترنت.");
             }}
             onUnlockStory={(storyId, costXp) => {
               setState((prev) => ({
@@ -866,11 +895,11 @@ export default function App() {
                 ...prev,
                 errorBank: prev.errorBank.map((e) => {
                   if (e.id !== errorId) return e;
-                  const nextFixed = isCorrect ? Math.min(2, e.fixedCount + 1) : e.fixedCount;
+                  const nextFixed = isCorrect ? Math.min(3, e.fixedCount + 1) : e.fixedCount;
                   return {
                     ...e,
                     fixedCount: nextFixed,
-                    mastered: nextFixed >= 2,
+                    mastered: nextFixed >= 3,
                     nextReviewAt: addDaysISO(isCorrect ? 3 : 1),
                   };
                 }),
@@ -955,6 +984,10 @@ export default function App() {
             onUpdateSpeechSpeed={(speed) =>
               setState((prev) => ({ ...prev, speechSpeed: speed }))
             }
+            onUpdateFontScale={(scale: FontScaleMode) => {
+              setState((prev) => ({ ...prev, fontScale: scale }));
+              showToast("تم تحديث حجم الخط.");
+            }}
             onSaveLastRecording={handleSaveLastRecording}
             onOpenVoiceCheck={() => setShowVoiceCheck(true)}
             onLogout={handleLogout}
@@ -974,6 +1007,24 @@ export default function App() {
             onSaveRawToArchive={handleSaveRawToArchive}
             onPublishLesson={handlePublishLesson}
             onPreviewLesson={(lesson) => setActiveLesson({ lesson })}
+            onToggleLessonHidden={(lessonId) => {
+              setState((prev) => ({
+                ...prev,
+                lessons: prev.lessons.map((l) =>
+                  l.id === lessonId ? { ...l, hiddenByStaff: !l.hiddenByStaff } : l
+                ),
+              }));
+              showToast("تم تحديث حالة ظهور الدرس للطلاب.");
+            }}
+            onUpdateLesson={(updatedLesson) => {
+              setState((prev) => ({
+                ...prev,
+                lessons: prev.lessons.map((l) =>
+                  l.id === updatedLesson.id ? updatedLesson : l
+                ),
+              }));
+              showToast(`تم حفظ تعديلات "${updatedLesson.titleAr}".`);
+            }}
             onLogout={handleLogout}
             onChangeTab={setStaffTab}
             onAddSubject={(sub) => {
@@ -994,6 +1045,29 @@ export default function App() {
               }));
               showToast(`تم تحديث مادة "${sub.nameEn}" بنجاح.`);
             }}
+            onAssignDoctorSubjects={(doctorCode, subjectIds) => {
+              const doc = state.accounts.find((a) => a.code === doctorCode);
+              if (!doc) return;
+              const selectedSet = new Set(subjectIds);
+              setState((prev) => ({
+                ...prev,
+                accounts: prev.accounts.map((a) =>
+                  a.code === doctorCode
+                    ? { ...a, assignedSubjectIds: subjectIds }
+                    : a
+                ),
+                subjects: prev.subjects.map((s) => {
+                  if (selectedSet.has(s.id)) {
+                    return { ...s, doctorCode: doc.code, doctorNameAr: doc.nameAr };
+                  }
+                  if (s.doctorCode === doc.code && !selectedSet.has(s.id)) {
+                    return { ...s, doctorCode: "HEAD-001", doctorNameAr: "رئاسة القسم" };
+                  }
+                  return s;
+                }),
+              }));
+              showToast(`تم تحديث مواد ${doc.nameAr} (${subjectIds.length} مواد).`);
+            }}
             onToggleCodeActive={(code) => {
               setState((prev) => ({
                 ...prev,
@@ -1002,6 +1076,162 @@ export default function App() {
                 ),
               }));
               showToast(`تم تغيير حالة الكود ${code}.`);
+            }}
+            onReissueCode={(oldCode) => {
+              const target = state.accounts.find((a) => a.code === oldCode);
+              if (!target) return null;
+              const prefix = target.role === "doctor" ? "DOC" : "STU";
+              let seq = 100 + state.accounts.length;
+              let newCode = `${prefix}-${seq}`;
+              const used = new Set(state.accounts.map((a) => a.code.toUpperCase()));
+              while (used.has(newCode)) {
+                seq++;
+                newCode = `${prefix}-${seq}`;
+              }
+
+              const clonedAcc: UserAccount = {
+                ...target,
+                code: newCode,
+                isActive: true,
+                badges: target.badges.filter((b) => b !== "كود مستبدل"),
+              };
+
+              setState((prev) => ({
+                ...prev,
+                accounts: [
+                  clonedAcc,
+                  ...prev.accounts.map((a) =>
+                    a.code === oldCode
+                      ? {
+                          ...a,
+                          isActive: false,
+                          badges: a.badges.includes("كود مستبدل")
+                            ? a.badges
+                            : [...a.badges, "كود مستبدل"],
+                        }
+                      : a
+                  ),
+                ],
+                cohortStudents: prev.cohortStudents.map((st) =>
+                  st.code === oldCode ? { ...st, code: newCode } : st
+                ),
+                completions: prev.completions.map((c) =>
+                  c.studentCode === oldCode ? { ...c, studentCode: newCode } : c
+                ),
+                errorBank: prev.errorBank.map((e) =>
+                  e.studentCode === oldCode ? { ...e, studentCode: newCode } : e
+                ),
+                archiveEntries: prev.archiveEntries.map((ar) =>
+                  ar.authorCode === oldCode ? { ...ar, authorCode: newCode } : ar
+                ),
+                subjects: prev.subjects.map((sub) =>
+                  sub.doctorCode === oldCode ? { ...sub, doctorCode: newCode } : sub
+                ),
+                lessons: prev.lessons.map((les) =>
+                  les.authorCode === oldCode ? { ...les, authorCode: newCode } : les
+                ),
+              }));
+              showToast(`تم إصدار الكود الجديد ${newCode} وإيقاف ${oldCode} فوراً مع حفظ كامل السجل.`);
+              return newCode;
+            }}
+            onUpdateStudentAccount={(code, updates) => {
+              setState((prev) => ({
+                ...prev,
+                accounts: prev.accounts.map((a) =>
+                  a.code === code
+                    ? {
+                        ...a,
+                        nameAr: updates.nameAr,
+                        year: updates.year,
+                        semester: updates.semester,
+                      }
+                    : a
+                ),
+                cohortStudents: prev.cohortStudents.map((st) =>
+                  st.code === code
+                    ? {
+                        ...st,
+                        nameAr: updates.nameAr,
+                        year: updates.year,
+                        semester: updates.semester,
+                      }
+                    : st
+                ),
+              }));
+              showToast("تم تعديل بيانات الطالب دون تغيير كوده أو فقدان درجاته.");
+            }}
+            onRecordBackupDownloaded={(isoDate) => {
+              setState((prev) => ({ ...prev, lastBackupAt: isoDate }));
+            }}
+            onPromoteCohort={(sourceYear) => {
+              const nextYear = (sourceYear + 1) as 2 | 3 | 4;
+              const promotedCodes = new Set(
+                state.accounts
+                  .filter(
+                    (a) => a.role === "student" && a.year === sourceYear && a.isActive !== false
+                  )
+                  .map((a) => a.code)
+              );
+              const monthMeta = getCurrentMonthMeta();
+              const cohortSnapshotEntry: ArchiveEntry = {
+                id: `arch-promo-${Date.now().toString(36)}`,
+                academicYear: state.academicYearLabel || monthMeta.academicYear,
+                year: sourceYear,
+                semester: 2,
+                monthKey: monthMeta.key,
+                monthLabelAr: monthMeta.labelAr,
+                subjectId: "cohort-promotion",
+                subjectNameAr: `ترحيل ${YEAR_LABELS[sourceYear]}`,
+                unitOrReportName: `أرشيف درجات ${YEAR_LABELS[sourceYear]} (${promotedCodes.size} طالب)`,
+                itemType: "student_report",
+                version: 1,
+                authorCode: currentUser.code,
+                authorNameAr: currentUser.nameAr,
+                createdAt: new Date().toISOString(),
+                synced: isOnline,
+                payloadSummaryAr: `حُفظت سجلات ${YEAR_LABELS[sourceYear]} منفصلة قبل نقل الطلاب إلى ${YEAR_LABELS[nextYear]}.`,
+              };
+
+              setState((prev) => ({
+                ...prev,
+                accounts: prev.accounts.map((a) =>
+                  promotedCodes.has(a.code) ? { ...a, year: nextYear, semester: 1 } : a
+                ),
+                cohortStudents: prev.cohortStudents.map((st) =>
+                  promotedCodes.has(st.code)
+                    ? {
+                        ...st,
+                        year: nextYear,
+                        semester: 1,
+                        completionPct: 0,
+                        avgScore: 0,
+                        avgPronunciation: 0,
+                        avgDialogue: 0,
+                        avgSummary: 0,
+                        masteryCount: 0,
+                      }
+                    : st
+                ),
+                completions: prev.completions.map((c) =>
+                  promotedCodes.has(c.studentCode) && !c.archivedCohort
+                    ? {
+                        ...c,
+                        archivedCohort: true,
+                        academicYear: prev.academicYearLabel || monthMeta.academicYear,
+                      }
+                    : c
+                ),
+                archiveEntries: [cohortSnapshotEntry, ...prev.archiveEntries],
+              }));
+              showToast(`تم نقل ${promotedCodes.size} طالب إلى ${YEAR_LABELS[nextYear]} وحفظ درجاتهم السابقة في الأرشيف.`);
+            }}
+            onUpdateFontScale={(scale) => {
+              setState((prev) => ({ ...prev, fontScale: scale }));
+              showToast("تم تحديث حجم الخط.");
+            }}
+            onUpdateSpeechSpeed={(speed) => {
+              setState((prev) => ({ ...prev, speechSpeed: speed }));
+              showToast("تم تحديث سرعة الصوت.");
             }}
             onBulkAddStudents={(students) => {
               setState((prev) => {
@@ -1258,6 +1488,31 @@ export default function App() {
           unifiedDictionary={unifiedDictionary}
           remediateQuestionIds={activeLesson.remediateIds}
           initialSpeedMode={state.speechSpeed || "normal"}
+          isDownloaded={state.downloadedLessonIds.includes(activeLesson.lesson.id)}
+          attemptsUsed={
+            state.completions.filter(
+              (c) =>
+                c.studentCode === currentUser.code &&
+                c.lessonId === activeLesson.lesson.id &&
+                !c.isPractice
+            ).length
+          }
+          onToggleDownload={(lessonId) => {
+            setState((prev) => {
+              const exists = prev.downloadedLessonIds.includes(lessonId);
+              return {
+                ...prev,
+                downloadedLessonIds: exists
+                  ? prev.downloadedLessonIds.filter((id) => id !== lessonId)
+                  : [...prev.downloadedLessonIds, lessonId],
+              };
+            });
+            showToast(
+              state.downloadedLessonIds.includes(activeLesson.lesson.id)
+                ? "تم حذف الدرس من المحفوظ دون إنترنت."
+                : "تم الحفظ دون إنترنت على جهازك بنجاح."
+            );
+          }}
           onClose={() => setActiveLesson(null)}
           onAddToDictionary={handleAddToDictionary}
           onUpdateWordStatus={handleUpdateWordStatus}

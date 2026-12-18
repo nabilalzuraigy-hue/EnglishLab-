@@ -1,18 +1,25 @@
 import React, { useMemo, useState } from "react";
 import {
+  AlertTriangle,
   Archive,
+  ArrowUpRight,
   BarChart3,
   BookOpen,
+  CalendarClock,
   ChevronDown,
   ChevronUp,
+  Download,
   Edit3,
   Eye,
+  EyeOff,
   FileSpreadsheet,
+  HelpCircle,
   KeyRound,
   LogOut,
   Plus,
-  RotateCcw,
+  RefreshCw,
   ShieldCheck,
+  Sparkles,
   ToggleLeft,
   ToggleRight,
   Trash2,
@@ -26,6 +33,7 @@ import {
   ArchiveEntry,
   CefrLevel,
   EnglishLabState,
+  FontScaleMode,
   LessonPackage,
   ManualArchiveFolder,
   Subject,
@@ -33,8 +41,11 @@ import {
 } from "../types/englishlab";
 import { ArchiveTreeView } from "./ArchiveTreeView";
 import { CourseConverterPanel } from "./CourseConverterPanel";
-import { exportJsonDownload } from "../services/storageService";
+import { areArabicNamesSimilar, exportJsonDownload } from "../services/storageService";
+import { exportFullExcelBackup } from "../services/excelExportService";
 import { FirebaseRuntimeStatus } from "../services/firebaseService";
+import { PWAInstallButton } from "./PWAInstallButton";
+import { SpeechSpeedMode } from "../services/speechService";
 
 export type StaffTab = "my_subject" | "converter" | "analytics" | "manage" | "archive" | "account";
 
@@ -60,12 +71,24 @@ interface StaffViewsProps {
   onSaveRawToArchive: (rawText: string, subject: Subject, unitTitle: string) => void;
   onPublishLesson: (lesson: LessonPackage) => void;
   onPreviewLesson: (lesson: LessonPackage) => void;
+  onToggleLessonHidden?: (lessonId: string) => void;
+  onUpdateLesson?: (lesson: LessonPackage) => void;
   onAddSubject: (subject: Subject) => void;
   onDeleteSubject: (subjectId: string) => void;
   onUpdateSubject?: (subject: Subject) => void;
+  onAssignDoctorSubjects?: (doctorCode: string, subjectIds: string[]) => void;
   onAddStudentCode: (acc: UserAccount) => void;
   onToggleCodeActive?: (code: string) => void;
+  onReissueCode?: (oldCode: string) => string | null;
+  onUpdateStudentAccount?: (
+    code: string,
+    updates: { nameAr: string; year: 1 | 2 | 3 | 4; semester: 1 | 2 }
+  ) => void;
   onBulkAddStudents?: (students: UserAccount[]) => void;
+  onRecordBackupDownloaded?: (isoDate: string) => void;
+  onPromoteCohort?: (sourceYear: 1 | 2 | 3) => void;
+  onUpdateFontScale?: (scale: FontScaleMode) => void;
+  onUpdateSpeechSpeed?: (speed: SpeechSpeedMode) => void;
   onPublishStory: (story: LessonPackage) => void;
   onCreateManualFolder: (folder: ManualArchiveFolder) => void;
   onRenameArchiveEntry: (entryId: string, newName: string) => void;
@@ -88,12 +111,21 @@ export const StaffViews: React.FC<StaffViewsProps> = ({
   onSaveRawToArchive,
   onPublishLesson,
   onPreviewLesson,
+  onToggleLessonHidden,
+  onUpdateLesson,
   onAddSubject,
   onDeleteSubject,
   onUpdateSubject,
+  onAssignDoctorSubjects,
   onAddStudentCode,
   onToggleCodeActive,
+  onReissueCode,
+  onUpdateStudentAccount,
   onBulkAddStudents,
+  onRecordBackupDownloaded,
+  onPromoteCohort,
+  onUpdateFontScale,
+  onUpdateSpeechSpeed,
   onLogout,
   onChangeTab,
 }) => {
@@ -108,11 +140,18 @@ export const StaffViews: React.FC<StaffViewsProps> = ({
   const [analyticsSubTab, setAnalyticsSubTab] = useState<"overview" | "errors" | "students">("overview");
   const [manageSubTab, setManageSubTab] = useState<"subjects_doctors" | "codes" | "roster">("subjects_doctors");
 
-  // My Subject view state
+  // Doctor Top Subject Selector
+  const [selectedStaffSubjectId, setSelectedStaffSubjectId] = useState<string>("all");
+
+  // My Subject view state & inline lesson/story editing
   const [expandedMySubId, setExpandedMySubId] = useState<string | null>(null);
+  const [editingLessonId, setEditingLessonId] = useState<string | null>(null);
+  const [editLessonTitleAr, setEditLessonTitleAr] = useState("");
+  const [editLessonPassage, setEditLessonPassage] = useState("");
+  const [editLessonAttempts, setEditLessonAttempts] = useState<number>(2);
 
   // Filters
-  const [filterYear, setFilterYear] = useState<string>(isAdmin || isHead ? "all" : "all");
+  const [filterYear, setFilterYear] = useState<string>("all");
   const [filterSemester, setFilterSemester] = useState<string>("all");
 
   // Head of Dept: Subjects & Doctors State
@@ -122,6 +161,7 @@ export const StaffViews: React.FC<StaffViewsProps> = ({
   const [editSubEn, setEditSubEn] = useState("");
   const [editSubYear, setEditSubYear] = useState<1 | 2 | 3 | 4>(1);
   const [editSubSem, setEditSubSem] = useState<1 | 2>(1);
+  const [assigningDoctorCode, setAssigningDoctorCode] = useState<string | null>(null);
 
   const [newSubEn, setNewSubEn] = useState("");
   const [newSubAr, setNewSubAr] = useState("");
@@ -134,17 +174,34 @@ export const StaffViews: React.FC<StaffViewsProps> = ({
   const [newDocName, setNewDocName] = useState("");
   const [newDocYear, setNewDocYear] = useState<1 | 2 | 3 | 4>(1);
 
-  // Head of Dept: Issue Student Code
+  // Head of Dept: Issue Student Code + In-Place Edit + Reissue Result
   const [newStuCode, setNewStuCode] = useState("");
   const [newStuName, setNewStuName] = useState("");
   const [newStuYear, setNewStuYear] = useState<1 | 2 | 3 | 4>(1);
   const [newStuSem, setNewStuSem] = useState<1 | 2>(1);
+  const [editingStudentCode, setEditingStudentCode] = useState<string | null>(null);
+  const [editStuName, setEditStuName] = useState("");
+  const [editStuYear, setEditStuYear] = useState<1 | 2 | 3 | 4>(1);
+  const [editStuSem, setEditStuSem] = useState<1 | 2>(1);
+  const [reissuedNotice, setReissuedNotice] = useState<{
+    nameAr: string;
+    oldCode: string;
+    newCode: string;
+  } | null>(null);
 
-  // Head of Dept: Bulk Roster
+  // Head of Dept: Bulk Roster + Duplicate Check Preview
   const [rosterText, setRosterText] = useState("");
   const [rosterYear, setRosterYear] = useState<1 | 2 | 3 | 4>(1);
   const [rosterSem, setRosterSem] = useState<1 | 2>(1);
   const [rosterStatus, setRosterStatus] = useState<string | null>(null);
+  const [rosterPreviewChecked, setRosterPreviewChecked] = useState(false);
+
+  // Head of Dept: Cohort Promotion Preview
+  const [promoteYear, setPromoteYear] = useState<1 | 2 | 3>(1);
+  const [showPromotePreview, setShowPromotePreview] = useState(false);
+
+  // Staff Support Help Toggle
+  const [showSupportHelp, setShowSupportHelp] = useState(false);
 
   const geminiRemaining = Math.max(
     0,
@@ -172,26 +229,40 @@ export const StaffViews: React.FC<StaffViewsProps> = ({
     );
   }, [state.subjects, user, isAdmin, isHead]);
 
-  // Years & Semesters taught by regular doctor
+  const activeStaffSubject = useMemo(
+    () =>
+      selectedStaffSubjectId === "all"
+        ? null
+        : visibleSubjects.find((s) => s.id === selectedStaffSubjectId) || null,
+    [selectedStaffSubjectId, visibleSubjects]
+  );
+
+  const filteredStaffSubjects = useMemo(
+    () => (activeStaffSubject ? [activeStaffSubject] : visibleSubjects),
+    [activeStaffSubject, visibleSubjects]
+  );
+
+  // Years & Semesters taught by regular doctor (narrowed by selected top subject if chosen)
   const doctorScopePairs = useMemo(() => {
     const pairs = new Set<string>();
-    for (const s of visibleSubjects) {
+    const list = activeStaffSubject ? [activeStaffSubject] : visibleSubjects;
+    for (const s of list) {
       pairs.add(`${s.year}-${s.semester}`);
     }
     return pairs;
-  }, [visibleSubjects]);
+  }, [visibleSubjects, activeStaffSubject]);
 
-  // Cohort stats filtered strictly by role scope
+  // Cohort stats filtered strictly by role scope + chosen subject
   const visibleCohort = useMemo(() => {
     return state.cohortStudents.filter((st) => {
-      if (isDoctor && doctorScopePairs.size > 0) {
+      if ((isDoctor || activeStaffSubject) && doctorScopePairs.size > 0) {
         if (!doctorScopePairs.has(`${st.year}-${st.semester}`)) return false;
       }
       if (filterYear !== "all" && String(st.year) !== filterYear) return false;
       if (filterSemester !== "all" && String(st.semester) !== filterSemester) return false;
       return true;
     });
-  }, [state.cohortStudents, isDoctor, doctorScopePairs, filterYear, filterSemester]);
+  }, [state.cohortStudents, isDoctor, activeStaffSubject, doctorScopePairs, filterYear, filterSemester]);
 
   const cohortAverages = useMemo(() => {
     if (visibleCohort.length === 0) {
@@ -217,12 +288,25 @@ export const StaffViews: React.FC<StaffViewsProps> = ({
     };
   }, [visibleCohort]);
 
+  // Official completions per subject/scope (keeps hidden lesson grades tagged clearly, excludes practice-only & archived cohorts)
+  const officialCompletionsInScope = useMemo(() => {
+    const scopeSubjectIds = new Set(filteredStaffSubjects.map((s) => s.id));
+    return state.completions.filter((c) => {
+      if (c.countsForGrade === false || c.isPractice || c.archivedCohort) return false;
+      if (isDoctor || activeStaffSubject) {
+        const les = state.lessons.find((l) => l.id === c.lessonId);
+        if (les && !scopeSubjectIds.has(les.subjectId)) return false;
+      }
+      return true;
+    });
+  }, [state.completions, state.lessons, filteredStaffSubjects, isDoctor, activeStaffSubject]);
+
   // Top 3 Collective Errors
   const top3CollectiveErrors = useMemo(() => {
-    const visibleSubIds = new Set(visibleSubjects.map((s) => s.id));
+    const visibleSubIds = new Set(filteredStaffSubjects.map((s) => s.id));
     const errorMap = new Map<string, { title: string; count: number }>();
     for (const e of state.errorBank) {
-      if (isDoctor) {
+      if (isDoctor || activeStaffSubject) {
         const linkedLesson = state.lessons.find((l) => l.id === e.lessonId);
         if (linkedLesson && !visibleSubIds.has(linkedLesson.subjectId)) continue;
       }
@@ -233,7 +317,50 @@ export const StaffViews: React.FC<StaffViewsProps> = ({
     return Array.from(errorMap.values())
       .sort((a, b) => b.count - a.count)
       .slice(0, 3);
-  }, [state.errorBank, state.lessons, visibleSubjects, isDoctor]);
+  }, [state.errorBank, state.lessons, filteredStaffSubjects, isDoctor, activeStaffSubject]);
+
+  // Monthly backup reminder calculation (>= 30 days or never backed up)
+  const backupStatus = useMemo(() => {
+    if (!state.lastBackupAt) {
+      return { needsMonthlyReminder: true, daysAgo: null as number | null };
+    }
+    const diffDays = Math.floor(
+      (Date.now() - new Date(state.lastBackupAt).getTime()) / (1000 * 60 * 60 * 24)
+    );
+    return { needsMonthlyReminder: diffDays >= 30, daysAgo: diffDays };
+  }, [state.lastBackupAt]);
+
+  // Duplicate / Similar Name Analysis for Bulk Roster
+  const rosterAnalysis = useMemo(() => {
+    const lines = rosterText
+      .split("\n")
+      .map((l) => l.trim())
+      .filter(Boolean);
+    const parsed = lines.map((line, idx) => {
+      const parts = line.split(/[,;\t]+/).map((p) => p.trim()).filter(Boolean);
+      const nameAr = parts[0] || `طالب ${idx + 1}`;
+      const code = parts[1] ? parts[1].toUpperCase() : "";
+      const existingMatch = studentAccounts.find((st) =>
+        areArabicNamesSimilar(st.nameAr, nameAr)
+      );
+      const duplicateInRoster = lines.some(
+        (otherLine, otherIdx) =>
+          otherIdx < idx &&
+          areArabicNamesSimilar(otherLine.split(/[,;\t]+/)[0] || "", nameAr)
+      );
+      return {
+        idx,
+        nameAr,
+        code,
+        existingMatch,
+        duplicateInRoster,
+      };
+    });
+    const conflictCount = parsed.filter(
+      (r) => Boolean(r.existingMatch) || r.duplicateInRoster
+    ).length;
+    return { parsed, conflictCount };
+  }, [rosterText, studentAccounts]);
 
   // Handlers for Head of Dept
   const handleCreateSubject = (e: React.FormEvent) => {
@@ -379,44 +506,69 @@ export const StaffViews: React.FC<StaffViewsProps> = ({
       {/* ================= TAB: MY SUBJECT (مادتي — للدكتور ورئيس القسم) ================= */}
       {tab === "my_subject" && !isAdmin && (
         <div className="space-y-4">
-          <div className="rounded-2xl border border-slate-200 bg-white p-5 flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <h2 className="text-xl font-bold text-[#0F294A] flex items-center gap-2">
-                <BookOpen className="w-5 h-5 text-emerald-700" />
-                مادتي
-              </h2>
-              <p className="text-xs text-slate-500 mt-0.5">
-                {isHead
-                  ? "المقررات والوحدات المنشورة في القسم"
-                  : "المواد المسندة إليك والوحدات والملفات الخاصة بها"}
-              </p>
+          <div className="rounded-2xl border border-slate-200 bg-white p-5 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h2 className="text-xl font-bold text-[#0F294A] flex items-center gap-2">
+                  <BookOpen className="w-5 h-5 text-emerald-700" />
+                  مادتي
+                </h2>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  {isHead
+                    ? "المقررات والوحدات والقصص المنشورة في القسم"
+                    : "المواد المسندة إليك والوحدات والقصص والملفات الخاصة بها"}
+                </p>
+              </div>
+              {onChangeTab && (
+                <button
+                  type="button"
+                  onClick={() => onChangeTab("converter")}
+                  className="min-h-[40px] px-4 py-2 rounded-xl bg-emerald-700 text-white text-xs font-bold hover:bg-emerald-800 flex items-center gap-1.5"
+                >
+                  <Upload className="w-4 h-4" />
+                  رفع مادتي
+                </button>
+              )}
             </div>
-            {onChangeTab && (
-              <button
-                type="button"
-                onClick={() => onChangeTab("converter")}
-                className="min-h-[40px] px-4 py-2 rounded-xl bg-emerald-700 text-white text-xs font-bold hover:bg-emerald-800 flex items-center gap-1.5"
-              >
-                <Upload className="w-4 h-4" />
-                رفع مادتي
-              </button>
+
+            {/* Top Subject Selector (when Doctor/Head has 1+ subjects) */}
+            {visibleSubjects.length > 0 && (
+              <div className="pt-3 border-t border-slate-100 flex flex-wrap items-center gap-2">
+                <span className="text-xs font-bold text-[#0F294A]">اختيار المادة:</span>
+                <select
+                  value={selectedStaffSubjectId}
+                  onChange={(e) => setSelectedStaffSubjectId(e.target.value)}
+                  className="px-3.5 py-2 rounded-xl border border-slate-300 bg-slate-50 text-xs font-bold text-slate-900"
+                >
+                  <option value="all">جميع المواد المسندة ({visibleSubjects.length})</option>
+                  {visibleSubjects.map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {s.nameAr} — {YEAR_LABELS[s.year]} ({SEMESTER_LABELS[s.semester]})
+                    </option>
+                  ))}
+                </select>
+              </div>
             )}
           </div>
 
           <div className="space-y-3">
-            {visibleSubjects.length === 0 ? (
+            {filteredStaffSubjects.length === 0 ? (
               <div className="rounded-2xl border border-slate-200 bg-white p-6 text-center text-xs text-slate-500">
                 لم تُسند إليك مواد بعد. تواصل مع رئيس القسم لتعيين مادتك.
               </div>
             ) : (
-              visibleSubjects.map((sub) => {
+              filteredStaffSubjects.map((sub) => {
                 const subLessons = state.lessons.filter(
                   (l) => l.kind === "curriculum" && l.subjectId === sub.id
+                );
+                const subStories = state.lessons.filter(
+                  (l) => l.kind === "story" && l.subjectId === sub.id
                 );
                 const subArchive = state.archiveEntries.filter(
                   (a) => a.subjectId === sub.id
                 );
-                const isOpen = expandedMySubId === sub.id;
+                const isOpen =
+                  expandedMySubId === sub.id || filteredStaffSubjects.length === 1;
 
                 return (
                   <div
@@ -455,37 +607,283 @@ export const StaffViews: React.FC<StaffViewsProps> = ({
                     </button>
 
                     {isOpen && (
-                      <div className="pt-3 border-t border-slate-100 space-y-3">
+                      <div className="pt-3 border-t border-slate-100 space-y-4">
+                        {/* Published Units */}
                         {subLessons.length > 0 ? (
                           <div className="space-y-2">
                             <div className="text-xs font-bold text-[#0F294A]">الوحدات المنشورة:</div>
-                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                              {subLessons.map((les) => (
-                                <div
-                                  key={les.id}
-                                  className="p-3 rounded-xl border border-slate-200 bg-slate-50 flex items-center justify-between gap-2 text-xs"
-                                >
-                                  <div className="min-w-0">
-                                    <div className="font-bold text-slate-900 truncate">{les.titleAr}</div>
-                                    <div className="text-[11px] text-slate-500 font-en truncate">
-                                      {les.titleEn}
-                                    </div>
-                                  </div>
-                                  <button
-                                    type="button"
-                                    onClick={() => onPreviewLesson(les)}
-                                    className="px-3 py-1.5 rounded-lg bg-[#0F294A] text-white font-semibold shrink-0 flex items-center gap-1"
+                            <div className="space-y-2.5">
+                              {subLessons.map((les) => {
+                                const isEditingThis = editingLessonId === les.id;
+                                const isScheduledFuture =
+                                  Boolean(les.scheduledPublishAt) &&
+                                  new Date(les.scheduledPublishAt!).getTime() > Date.now();
+                                return (
+                                  <div
+                                    key={les.id}
+                                    className={`p-3.5 rounded-xl border space-y-2.5 text-xs ${
+                                      les.hiddenByStaff
+                                        ? "border-amber-300 bg-amber-50/40"
+                                        : "border-slate-200 bg-slate-50"
+                                    }`}
                                   >
-                                    <Eye className="w-3.5 h-3.5" />
-                                    معاينة
-                                  </button>
-                                </div>
-                              ))}
+                                    <div className="flex flex-wrap items-center justify-between gap-2">
+                                      <div className="min-w-0">
+                                        <div className="font-bold text-slate-900 flex flex-wrap items-center gap-2">
+                                          <span>{les.titleAr}</span>
+                                          {les.hiddenByStaff && (
+                                            <span className="px-2 py-0.5 rounded bg-amber-100 text-amber-900 text-[10px] font-bold">
+                                              درس مخفي عن الطلاب
+                                            </span>
+                                          )}
+                                          {isScheduledFuture && (
+                                            <span className="px-2 py-0.5 rounded bg-blue-100 text-[#0F294A] text-[10px] font-bold flex items-center gap-1">
+                                              <CalendarClock className="w-3 h-3" />
+                                              مجدول للنشر
+                                            </span>
+                                          )}
+                                        </div>
+                                        <div className="text-[11px] text-slate-500 font-en truncate">
+                                          {les.titleEn}
+                                        </div>
+                                      </div>
+
+                                      <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                                        {onToggleLessonHidden && (
+                                          <button
+                                            type="button"
+                                            onClick={() => onToggleLessonHidden(les.id)}
+                                            className={`px-2.5 py-1.5 rounded-lg border font-semibold flex items-center gap-1 ${
+                                              les.hiddenByStaff
+                                                ? "border-emerald-300 bg-emerald-50 text-emerald-800"
+                                                : "border-amber-300 bg-white text-amber-900 hover:bg-amber-50"
+                                            }`}
+                                          >
+                                            {les.hiddenByStaff ? (
+                                              <>
+                                                <Eye className="w-3.5 h-3.5" />
+                                                إظهار للطلاب
+                                              </>
+                                            ) : (
+                                              <>
+                                                <EyeOff className="w-3.5 h-3.5" />
+                                                إخفاء الدرس
+                                              </>
+                                            )}
+                                          </button>
+                                        )}
+
+                                        {onUpdateLesson && (
+                                          <button
+                                            type="button"
+                                            onClick={() => {
+                                              if (isEditingThis) {
+                                                setEditingLessonId(null);
+                                              } else {
+                                                setEditingLessonId(les.id);
+                                                setEditLessonTitleAr(les.titleAr);
+                                                setEditLessonPassage(les.listeningPassage);
+                                                setEditLessonAttempts(les.maxQuizAttempts ?? 2);
+                                              }
+                                            }}
+                                            className="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-slate-700 font-semibold flex items-center gap-1"
+                                          >
+                                            <Edit3 className="w-3.5 h-3.5" />
+                                            {isEditingThis ? "إلغاء" : "تعديل"}
+                                          </button>
+                                        )}
+
+                                        <button
+                                          type="button"
+                                          onClick={() => onPreviewLesson(les)}
+                                          className="px-3 py-1.5 rounded-lg bg-[#0F294A] text-white font-semibold flex items-center gap-1"
+                                        >
+                                          <Eye className="w-3.5 h-3.5" />
+                                          معاينة
+                                        </button>
+                                      </div>
+                                    </div>
+
+                                    {isEditingThis && onUpdateLesson && (
+                                      <div className="p-3 rounded-xl bg-white border border-slate-200 space-y-2.5">
+                                        <input
+                                          type="text"
+                                          value={editLessonTitleAr}
+                                          onChange={(e) => setEditLessonTitleAr(e.target.value)}
+                                          placeholder="عنوان الدرس بالعربية"
+                                          className="w-full p-2 rounded-lg border border-slate-300 text-xs font-bold"
+                                        />
+                                        <textarea
+                                          rows={3}
+                                          value={editLessonPassage}
+                                          onChange={(e) => setEditLessonPassage(e.target.value)}
+                                          className="w-full p-2 rounded-lg border border-slate-300 font-en text-xs"
+                                          dir="ltr"
+                                        />
+                                        <div className="flex flex-wrap items-center justify-between gap-2">
+                                          <select
+                                            value={editLessonAttempts}
+                                            onChange={(e) =>
+                                              setEditLessonAttempts(Number(e.target.value))
+                                            }
+                                            className="px-2.5 py-1.5 rounded-lg border border-slate-300 text-xs"
+                                          >
+                                            <option value={1}>محاولة واحدة معتمدة</option>
+                                            <option value={2}>محاولتان معتمدتان</option>
+                                            <option value={3}>3 محاولات معتمدة</option>
+                                            <option value={0}>تدريب مفتوح</option>
+                                          </select>
+                                          <button
+                                            type="button"
+                                            onClick={() => {
+                                              onUpdateLesson({
+                                                ...les,
+                                                titleAr: editLessonTitleAr.trim() || les.titleAr,
+                                                listeningPassage:
+                                                  editLessonPassage.trim() || les.listeningPassage,
+                                                maxQuizAttempts: editLessonAttempts,
+                                              });
+                                              setEditingLessonId(null);
+                                            }}
+                                            className="px-4 py-1.5 rounded-lg bg-emerald-700 text-white font-bold"
+                                          >
+                                            حفظ التعديلات
+                                          </button>
+                                        </div>
+                                      </div>
+                                    )}
+                                  </div>
+                                );
+                              })}
                             </div>
                           </div>
                         ) : (
                           <div className="text-xs text-slate-500">
                             لا توجد وحدات منشورة لهذه المادة بعد.
+                          </div>
+                        )}
+
+                        {/* Subject Stories Management (تعديل + إظهار/إخفاء + تفعيل/تعطيل الدرجة) */}
+                        {subStories.length > 0 && (
+                          <div className="space-y-2 pt-2 border-t border-slate-100">
+                            <div className="text-xs font-bold text-[#0F294A] flex items-center gap-1.5">
+                              <Sparkles className="w-4 h-4 text-emerald-700" />
+                              قصص المادة ({subStories.length}):
+                            </div>
+                            <div className="space-y-2">
+                              {subStories.map((st) => {
+                                const isEditingStory = editingLessonId === st.id;
+                                return (
+                                  <div
+                                    key={st.id}
+                                    className="p-3 rounded-xl border border-slate-200 bg-slate-50/70 space-y-2 text-xs"
+                                  >
+                                    <div className="flex flex-wrap items-center justify-between gap-2">
+                                      <div className="min-w-0">
+                                        <div className="font-bold text-slate-900 flex flex-wrap items-center gap-2">
+                                          <span>{st.titleAr}</span>
+                                          <span
+                                            className={`px-2 py-0.5 rounded text-[10px] font-bold ${
+                                              st.storyGraded
+                                                ? "bg-emerald-100 text-emerald-800"
+                                                : "bg-slate-200 text-slate-700"
+                                            }`}
+                                          >
+                                            {st.storyGraded ? "تدخل كشف الدرجات" : "تدريب بلا درجة"}
+                                          </span>
+                                          {st.hiddenByStaff && (
+                                            <span className="px-2 py-0.5 rounded bg-amber-100 text-amber-900 text-[10px] font-bold">
+                                              مخفية
+                                            </span>
+                                          )}
+                                        </div>
+                                      </div>
+
+                                      <div className="flex flex-wrap items-center gap-1.5">
+                                        {onUpdateLesson && (
+                                          <button
+                                            type="button"
+                                            onClick={() =>
+                                              onUpdateLesson({
+                                                ...st,
+                                                storyGraded: !st.storyGraded,
+                                              })
+                                            }
+                                            className={`px-2.5 py-1.5 rounded-lg border font-semibold ${
+                                              st.storyGraded
+                                                ? "border-emerald-300 bg-emerald-50 text-emerald-800"
+                                                : "border-slate-300 bg-white text-slate-700"
+                                            }`}
+                                          >
+                                            {st.storyGraded ? "إلغاء الدرجة" : "تفعيل الدرجة"}
+                                          </button>
+                                        )}
+                                        {onToggleLessonHidden && (
+                                          <button
+                                            type="button"
+                                            onClick={() => onToggleLessonHidden(st.id)}
+                                            className="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-slate-700 font-semibold"
+                                          >
+                                            {st.hiddenByStaff ? "تفعيل" : "إخفاء"}
+                                          </button>
+                                        )}
+                                        {onUpdateLesson && (
+                                          <button
+                                            type="button"
+                                            onClick={() => {
+                                              if (isEditingStory) {
+                                                setEditingLessonId(null);
+                                              } else {
+                                                setEditingLessonId(st.id);
+                                                setEditLessonTitleAr(st.titleAr);
+                                                setEditLessonPassage(st.listeningPassage);
+                                                setEditLessonAttempts(st.maxQuizAttempts ?? 2);
+                                              }
+                                            }}
+                                            className="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-slate-700 font-semibold"
+                                          >
+                                            {isEditingStory ? "إلغاء" : "تعديل"}
+                                          </button>
+                                        )}
+                                      </div>
+                                    </div>
+
+                                    {isEditingStory && onUpdateLesson && (
+                                      <div className="p-3 rounded-xl bg-white border border-slate-200 space-y-2">
+                                        <input
+                                          type="text"
+                                          value={editLessonTitleAr}
+                                          onChange={(e) => setEditLessonTitleAr(e.target.value)}
+                                          className="w-full p-2 rounded-lg border border-slate-300 text-xs font-bold"
+                                        />
+                                        <textarea
+                                          rows={3}
+                                          value={editLessonPassage}
+                                          onChange={(e) => setEditLessonPassage(e.target.value)}
+                                          className="w-full p-2 rounded-lg border border-slate-300 font-en text-xs"
+                                          dir="ltr"
+                                        />
+                                        <button
+                                          type="button"
+                                          onClick={() => {
+                                            onUpdateLesson({
+                                              ...st,
+                                              titleAr: editLessonTitleAr.trim() || st.titleAr,
+                                              listeningPassage:
+                                                editLessonPassage.trim() || st.listeningPassage,
+                                            });
+                                            setEditingLessonId(null);
+                                          }}
+                                          className="px-4 py-1.5 rounded-lg bg-emerald-700 text-white font-bold"
+                                        >
+                                          حفظ القصة
+                                        </button>
+                                      </div>
+                                    )}
+                                  </div>
+                                );
+                              })}
+                            </div>
                           </div>
                         )}
 
@@ -554,8 +952,23 @@ export const StaffViews: React.FC<StaffViewsProps> = ({
                 </p>
               </div>
 
-              {/* Filters (Admin/Head see all years; Doctor sees only his subject years) */}
+              {/* Filters & Top Subject Selector */}
               <div className="flex flex-wrap items-center gap-2">
+                {visibleSubjects.length > 0 && !isAdmin && (
+                  <select
+                    value={selectedStaffSubjectId}
+                    onChange={(e) => setSelectedStaffSubjectId(e.target.value)}
+                    className="px-3 py-2 rounded-xl border border-slate-300 text-xs bg-slate-50 font-bold text-[#0F294A]"
+                  >
+                    <option value="all">كل موادي ({visibleSubjects.length})</option>
+                    {visibleSubjects.map((s) => (
+                      <option key={s.id} value={s.id}>
+                        {s.nameAr}
+                      </option>
+                    ))}
+                  </select>
+                )}
+
                 {(isAdmin || isHead) && (
                   <select
                     value={filterYear}
@@ -581,6 +994,12 @@ export const StaffViews: React.FC<StaffViewsProps> = ({
                 </select>
               </div>
             </div>
+
+            {isDoctor && (
+              <div className="p-3 rounded-xl border border-blue-200 bg-blue-50/70 text-xs font-bold text-[#0F294A]">
+                ملاحظة: الكشف والأكواد عند رئيس القسم.
+              </div>
+            )}
 
             {/* 3 Small Segmented Buttons */}
             <div className="grid grid-cols-3 gap-2 pt-2 border-t border-slate-100">
@@ -753,6 +1172,44 @@ export const StaffViews: React.FC<StaffViewsProps> = ({
                   </tbody>
                 </table>
               </div>
+
+              {/* Official Graded Records Log (keeps hidden lesson grades tagged "درس مخفي") */}
+              {officialCompletionsInScope.length > 0 && (
+                <div className="pt-4 border-t border-slate-200 space-y-2.5">
+                  <div className="text-xs font-bold text-[#0F294A]">
+                    سجل الدرجات المعتمدة ({officialCompletionsInScope.length}):
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    {officialCompletionsInScope.slice(0, 8).map((rec) => {
+                      const stu = state.accounts.find((a) => a.code === rec.studentCode);
+                      const les = state.lessons.find((l) => l.id === rec.lessonId);
+                      return (
+                        <div
+                          key={rec.id}
+                          className="p-3 rounded-xl border border-slate-200 bg-slate-50 flex items-center justify-between gap-2 text-xs"
+                        >
+                          <div className="min-w-0">
+                            <div className="font-bold text-slate-900 truncate">
+                              {stu?.nameAr || rec.studentCode}
+                            </div>
+                            <div className="text-[11px] text-slate-500 flex flex-wrap items-center gap-1.5">
+                              <span className="truncate">{rec.lessonTitleAr}</span>
+                              {les?.hiddenByStaff && (
+                                <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 font-bold text-[10px]">
+                                  درس مخفي
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                          <span className="font-mono-num font-bold text-emerald-700 shrink-0">
+                            {rec.overallScore}%
+                          </span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
             </div>
           )}
         </div>
@@ -1045,50 +1502,151 @@ export const StaffViews: React.FC<StaffViewsProps> = ({
                   </button>
                 </form>
 
+                {reissuedNotice && (
+                  <div className="p-3.5 rounded-xl border border-emerald-300 bg-emerald-50 text-xs space-y-1">
+                    <div className="font-bold text-emerald-900">
+                      تم إصدار كود جديد لـ {reissuedNotice.nameAr} وإيقاف الكود السابق فوراً:
+                    </div>
+                    <div className="font-mono-num font-extrabold text-sm text-[#0F294A]">
+                      الكود الجديد: {reissuedNotice.newCode} (القديم الموقوف: {reissuedNotice.oldCode})
+                    </div>
+                  </div>
+                )}
+
                 <div className="space-y-2.5">
                   {doctorAccounts.map((doc) => {
                     const assignedSubs = state.subjects.filter(
-                      (s) => s.doctorCode === doc.code || s.doctorNameAr === doc.nameAr
+                      (s) =>
+                        s.doctorCode === doc.code ||
+                        s.doctorNameAr === doc.nameAr ||
+                        doc.assignedSubjectIds?.includes(s.id)
                     );
                     const isActive = doc.isActive !== false;
+                    const isAssignOpen = assigningDoctorCode === doc.code;
                     return (
                       <div
                         key={doc.code}
-                        className="p-3.5 rounded-xl border border-slate-200 bg-slate-50/70 flex flex-wrap items-center justify-between gap-3 text-right"
+                        className="p-3.5 rounded-xl border border-slate-200 bg-slate-50/70 space-y-3 text-right"
                       >
-                        <div className="min-w-0">
-                          <div className="text-sm font-bold text-slate-900">{doc.nameAr}</div>
-                          <div className="text-xs text-emerald-800 font-semibold mt-0.5">
-                            المواد: {assignedSubs.map((s) => s.nameAr).join("، ") || "بانتظار التعيين"}
+                        <div className="flex flex-wrap items-center justify-between gap-3">
+                          <div className="min-w-0">
+                            <div className="text-sm font-bold text-slate-900">{doc.nameAr}</div>
+                            <div className="text-xs text-emerald-800 font-semibold mt-0.5">
+                              المواد ({assignedSubs.length}):{" "}
+                              {assignedSubs
+                                .map((s) => `${s.nameAr} (${YEAR_LABELS[s.year]})`)
+                                .join("، ") || "بانتظار التعيين"}
+                            </div>
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-2 shrink-0">
+                            <span className="text-xs px-2.5 py-1 rounded-lg bg-white border border-slate-200 font-mono-num font-bold text-[#0F294A]">
+                              {doc.code}
+                            </span>
+                            <span
+                              className={`text-xs font-semibold ${
+                                isActive ? "text-emerald-700" : "text-rose-700"
+                              }`}
+                            >
+                              {isActive ? "مفعّل" : "موقوف"}
+                            </span>
+                            {onAssignDoctorSubjects && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setAssigningDoctorCode(isAssignOpen ? null : doc.code)
+                                }
+                                className="px-2.5 py-1 rounded-lg border border-slate-300 bg-white text-[11px] font-bold text-[#0F294A] hover:bg-slate-50"
+                              >
+                                {isAssignOpen ? "إغلاق المواد" : "تعيين المواد"}
+                              </button>
+                            )}
+                            {onReissueCode && isActive && doc.code !== user.code && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const nextCode = onReissueCode(doc.code);
+                                  if (nextCode) {
+                                    setReissuedNotice({
+                                      nameAr: doc.nameAr,
+                                      oldCode: doc.code,
+                                      newCode: nextCode,
+                                    });
+                                  }
+                                }}
+                                className="px-2.5 py-1 rounded-lg border border-amber-300 bg-amber-50 text-[11px] font-bold text-amber-950 flex items-center gap-1"
+                              >
+                                <RefreshCw className="w-3 h-3" />
+                                إعادة إصدار كود ضائع
+                              </button>
+                            )}
+                            {onToggleCodeActive && doc.code !== user.code && (
+                              <button
+                                type="button"
+                                onClick={() => onToggleCodeActive(doc.code)}
+                                className="p-1 text-slate-500 hover:text-slate-700"
+                                title={isActive ? "إيقاف الكود" : "تفعيل الكود"}
+                              >
+                                {isActive ? (
+                                  <ToggleRight className="w-5 h-5 text-emerald-700" />
+                                ) : (
+                                  <ToggleLeft className="w-5 h-5 text-slate-400" />
+                                )}
+                              </button>
+                            )}
                           </div>
                         </div>
 
-                        <div className="flex items-center gap-2 shrink-0">
-                          <span className="text-xs px-2.5 py-1 rounded-lg bg-white border border-slate-200 font-mono-num font-bold text-[#0F294A]">
-                            {doc.code}
-                          </span>
-                          <span
-                            className={`text-xs font-semibold ${
-                              isActive ? "text-emerald-700" : "text-rose-700"
-                            }`}
-                          >
-                            {isActive ? "مفعّل" : "موقوف"}
-                          </span>
-                          {onToggleCodeActive && doc.code !== user.code && (
-                            <button
-                              type="button"
-                              onClick={() => onToggleCodeActive(doc.code)}
-                              className="p-1 text-slate-500 hover:text-slate-700"
-                              title={isActive ? "إيقاف الكود" : "تفعيل الكود"}
-                            >
-                              {isActive ? (
-                                <ToggleRight className="w-5 h-5 text-emerald-700" />
-                              ) : (
-                                <ToggleLeft className="w-5 h-5 text-slate-400" />
-                              )}
-                            </button>
-                          )}
-                        </div>
+                        {/* Multi-subject / Multi-year / Multi-semester checkbox assignment */}
+                        {isAssignOpen && onAssignDoctorSubjects && (
+                          <div className="p-3 rounded-xl bg-white border border-slate-200 space-y-2 text-xs">
+                            <div className="font-bold text-[#0F294A]">
+                              حدد المواد المسندة للدكتور (من عدة سنوات وفصول):
+                            </div>
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                              {state.subjects.map((sub) => {
+                                const checked =
+                                  sub.doctorCode === doc.code ||
+                                  doc.assignedSubjectIds?.includes(sub.id);
+                                return (
+                                  <label
+                                    key={sub.id}
+                                    className={`p-2 rounded-lg border flex items-center gap-2 cursor-pointer ${
+                                      checked
+                                        ? "border-emerald-300 bg-emerald-50/60 font-bold"
+                                        : "border-slate-200 bg-slate-50"
+                                    }`}
+                                  >
+                                    <input
+                                      type="checkbox"
+                                      checked={Boolean(checked)}
+                                      onChange={() => {
+                                        const currentIds = new Set(
+                                          state.subjects
+                                            .filter(
+                                              (x) =>
+                                                x.doctorCode === doc.code ||
+                                                doc.assignedSubjectIds?.includes(x.id)
+                                            )
+                                            .map((x) => x.id)
+                                        );
+                                        if (currentIds.has(sub.id)) {
+                                          currentIds.delete(sub.id);
+                                        } else {
+                                          currentIds.add(sub.id);
+                                        }
+                                        onAssignDoctorSubjects(doc.code, Array.from(currentIds));
+                                      }}
+                                    />
+                                    <span className="truncate">
+                                      {sub.nameAr} — {YEAR_LABELS[sub.year]} ({SEMESTER_LABELS[sub.semester]})
+                                    </span>
+                                  </label>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        )}
                       </div>
                     );
                   })}
@@ -1100,6 +1658,17 @@ export const StaffViews: React.FC<StaffViewsProps> = ({
           {/* Section 2: Student Codes Manager */}
           {manageSubTab === "codes" && (
             <div className="rounded-2xl border border-slate-200 bg-white p-5 space-y-5">
+              {reissuedNotice && (
+                <div className="p-3.5 rounded-xl border border-emerald-300 bg-emerald-50 text-xs space-y-1">
+                  <div className="font-bold text-emerald-900">
+                    تم إصدار كود جديد للطالب {reissuedNotice.nameAr} ونقل كامل تقدمه ودرجاته:
+                  </div>
+                  <div className="font-mono-num font-extrabold text-sm text-[#0F294A]">
+                    الكود الجديد: {reissuedNotice.newCode} (تم إيقاف {reissuedNotice.oldCode} فوراً)
+                  </div>
+                </div>
+              )}
+
               <form
                 onSubmit={handleIssueStudentCode}
                 className="space-y-3 border-b border-slate-100 pb-4"
@@ -1152,43 +1721,130 @@ export const StaffViews: React.FC<StaffViewsProps> = ({
                 <div className="space-y-2">
                   {studentAccounts.map((st) => {
                     const isActive = st.isActive !== false;
+                    const isEditingStu = editingStudentCode === st.code;
                     return (
                       <div
                         key={st.code}
-                        className="p-3 rounded-xl border border-slate-200 bg-slate-50 flex flex-wrap items-center justify-between gap-2 text-xs"
+                        className="p-3 rounded-xl border border-slate-200 bg-slate-50 space-y-2.5 text-xs"
                       >
-                        <div className="flex flex-wrap items-center gap-2">
-                          <span className="font-mono-num font-bold text-[#0F294A]">{st.code}</span>
-                          <span className="text-slate-800 font-bold">{st.nameAr}</span>
-                          <span className="text-slate-400">·</span>
-                          <span className="text-slate-500">
-                            {YEAR_LABELS[st.year]} - {SEMESTER_LABELS[st.semester]}
-                          </span>
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="font-mono-num font-bold text-[#0F294A]">{st.code}</span>
+                            <span className="text-slate-800 font-bold">{st.nameAr}</span>
+                            <span className="text-slate-400">·</span>
+                            <span className="text-slate-500">
+                              {YEAR_LABELS[st.year]} - {SEMESTER_LABELS[st.semester]}
+                            </span>
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span
+                              className={`font-semibold ${
+                                isActive ? "text-emerald-700" : "text-rose-700"
+                              }`}
+                            >
+                              {isActive ? "مفعّل" : "موقوف"}
+                            </span>
+                            {onUpdateStudentAccount && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  if (isEditingStu) {
+                                    setEditingStudentCode(null);
+                                  } else {
+                                    setEditingStudentCode(st.code);
+                                    setEditStuName(st.nameAr);
+                                    setEditStuYear(st.year);
+                                    setEditStuSem(st.semester);
+                                  }
+                                }}
+                                className="px-2.5 py-1 rounded-lg border border-slate-300 bg-white text-[11px] font-bold text-slate-700 hover:bg-slate-50 flex items-center gap-1"
+                              >
+                                <Edit3 className="w-3 h-3" />
+                                {isEditingStu ? "إلغاء" : "تعديل"}
+                              </button>
+                            )}
+                            {onReissueCode && isActive && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const nextCode = onReissueCode(st.code);
+                                  if (nextCode) {
+                                    setReissuedNotice({
+                                      nameAr: st.nameAr,
+                                      oldCode: st.code,
+                                      newCode: nextCode,
+                                    });
+                                  }
+                                }}
+                                className="px-2.5 py-1 rounded-lg border border-amber-300 bg-amber-50 text-[11px] font-bold text-amber-950 flex items-center gap-1"
+                              >
+                                <RefreshCw className="w-3 h-3" />
+                                إعادة إصدار كود ضائع
+                              </button>
+                            )}
+                            {onToggleCodeActive && (
+                              <button
+                                type="button"
+                                onClick={() => onToggleCodeActive(st.code)}
+                                className="p-1 text-slate-500 hover:text-slate-700"
+                                title={isActive ? "إيقاف الكود" : "تفعيل الكود"}
+                              >
+                                {isActive ? (
+                                  <ToggleRight className="w-5 h-5 text-emerald-700" />
+                                ) : (
+                                  <ToggleLeft className="w-5 h-5 text-slate-400" />
+                                )}
+                              </button>
+                            )}
+                          </div>
                         </div>
 
-                        <div className="flex items-center gap-2">
-                          <span
-                            className={`font-semibold ${
-                              isActive ? "text-emerald-700" : "text-rose-700"
-                            }`}
-                          >
-                            {isActive ? "مفعّل" : "موقوف"}
-                          </span>
-                          {onToggleCodeActive && (
+                        {isEditingStu && onUpdateStudentAccount && (
+                          <div className="p-3 rounded-xl bg-white border border-slate-200 grid grid-cols-1 sm:grid-cols-4 gap-2">
+                            <input
+                              type="text"
+                              value={editStuName}
+                              onChange={(e) => setEditStuName(e.target.value)}
+                              placeholder="اسم الطالب"
+                              className="p-2 rounded-lg border border-slate-300"
+                            />
+                            <select
+                              value={editStuYear}
+                              onChange={(e) =>
+                                setEditStuYear(Number(e.target.value) as 1 | 2 | 3 | 4)
+                              }
+                              className="p-2 rounded-lg border border-slate-300 bg-slate-50"
+                            >
+                              <option value={1}>سنة أولى</option>
+                              <option value={2}>سنة ثانية</option>
+                              <option value={3}>سنة ثالثة</option>
+                              <option value={4}>سنة رابعة</option>
+                            </select>
+                            <select
+                              value={editStuSem}
+                              onChange={(e) => setEditStuSem(Number(e.target.value) as 1 | 2)}
+                              className="p-2 rounded-lg border border-slate-300 bg-slate-50"
+                            >
+                              <option value={1}>فصل أول</option>
+                              <option value={2}>فصل ثاني</option>
+                            </select>
                             <button
                               type="button"
-                              onClick={() => onToggleCodeActive(st.code)}
-                              className="p-1 text-slate-500 hover:text-slate-700"
-                              title={isActive ? "إيقاف الكود" : "تفعيل الكود"}
+                              onClick={() => {
+                                onUpdateStudentAccount(st.code, {
+                                  nameAr: editStuName.trim() || st.nameAr,
+                                  year: editStuYear,
+                                  semester: editStuSem,
+                                });
+                                setEditingStudentCode(null);
+                              }}
+                              className="p-2 rounded-lg bg-[#0F294A] text-white font-bold"
                             >
-                              {isActive ? (
-                                <ToggleRight className="w-5 h-5 text-emerald-700" />
-                              ) : (
-                                <ToggleLeft className="w-5 h-5 text-slate-400" />
-                              )}
+                              حفظ دون تغيير الكود
                             </button>
-                          )}
-                        </div>
+                          </div>
+                        )}
                       </div>
                     );
                   })}
@@ -1197,74 +1853,228 @@ export const StaffViews: React.FC<StaffViewsProps> = ({
             </div>
           )}
 
-          {/* Section 3: Bulk Student Roster Upload */}
+          {/* Section 3: Bulk Student Roster Upload + Backup + Cohort Promotion */}
           {manageSubTab === "roster" && (
-            <div className="rounded-2xl border border-slate-200 bg-white p-5 space-y-4">
-              <div>
-                <h3 className="text-base font-bold text-[#0F294A] flex items-center gap-2">
-                  <FileSpreadsheet className="w-5 h-5 text-emerald-700" />
-                  رفع كشف الطلاب وإصدار الأكواد دفعة واحدة
-                </h3>
-                <p className="text-xs text-slate-500 mt-0.5">
-                  ارفع ملف الكشف أو الصق أسماء طلاب الدفعة (سطر لكل طالب) لإنشاء وتفعيل أكوادهم فوراً.
-                </p>
+            <div className="space-y-5">
+              {/* Bulk Roster with Duplicate / Similar Name Detection */}
+              <div className="rounded-2xl border border-slate-200 bg-white p-5 space-y-4">
+                <div>
+                  <h3 className="text-base font-bold text-[#0F294A] flex items-center gap-2">
+                    <FileSpreadsheet className="w-5 h-5 text-emerald-700" />
+                    رفع كشف الطلاب وإصدار الأكواد دفعة واحدة
+                  </h3>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    ارفع ملف الكشف أو الصق أسماء طلاب الدفعة (سطر لكل طالب). يتحقق النظام تلقائياً من الأسماء المكررة أو المتشابهة قبل الحفظ.
+                  </p>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-3">
+                  <select
+                    value={rosterYear}
+                    onChange={(e) => setRosterYear(Number(e.target.value) as 1 | 2 | 3 | 4)}
+                    className="px-3 py-2 rounded-xl border border-slate-300 text-xs bg-slate-50 font-semibold"
+                  >
+                    <option value={1}>سنة أولى</option>
+                    <option value={2}>سنة ثانية</option>
+                    <option value={3}>سنة ثالثة</option>
+                    <option value={4}>سنة رابعة</option>
+                  </select>
+                  <select
+                    value={rosterSem}
+                    onChange={(e) => setRosterSem(Number(e.target.value) as 1 | 2)}
+                    className="px-3 py-2 rounded-xl border border-slate-300 text-xs bg-slate-50 font-semibold"
+                  >
+                    <option value={1}>فصل أول</option>
+                    <option value={2}>فصل ثاني</option>
+                  </select>
+
+                  <label className="cursor-pointer px-4 py-2 rounded-xl border border-slate-300 bg-slate-50 text-xs font-bold text-[#0F294A] hover:bg-slate-100 flex items-center gap-1.5">
+                    <Upload className="w-3.5 h-3.5" />
+                    اختيار ملف كشف
+                    <input
+                      type="file"
+                      accept=".txt,.csv"
+                      onChange={handleRosterFileUpload}
+                      className="hidden"
+                    />
+                  </label>
+                </div>
+
+                <textarea
+                  rows={6}
+                  value={rosterText}
+                  onChange={(e) => {
+                    setRosterText(e.target.value);
+                    setRosterPreviewChecked(false);
+                  }}
+                  placeholder={"أحمد محمد علي\nفاطمة خالد الصنعاني\nيوسف عبد الرحمن"}
+                  className="w-full p-4 rounded-xl border border-slate-300 text-xs bg-slate-50 focus:outline-none focus:border-[#0F294A]"
+                />
+
+                {/* Duplicate / Similar Name Warning Card */}
+                {rosterAnalysis.parsed.length > 0 && rosterAnalysis.conflictCount > 0 && (
+                  <div className="p-4 rounded-xl border border-amber-300 bg-amber-50 space-y-2 text-xs">
+                    <div className="font-bold text-amber-950 flex items-center gap-1.5">
+                      <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0" />
+                      تنبيه: يوجد {rosterAnalysis.conflictCount} اسم مكرر أو مشابه لطلاب مسجلين!
+                    </div>
+                    <ul className="space-y-1 text-amber-900">
+                      {rosterAnalysis.parsed
+                        .filter((r) => Boolean(r.existingMatch) || r.duplicateInRoster)
+                        .map((r) => (
+                          <li key={r.idx}>
+                            • <strong>{r.nameAr}</strong>:{" "}
+                            {r.existingMatch
+                              ? `يشابه الطالب المسجل «${r.existingMatch.nameAr}» (${r.existingMatch.code})`
+                              : "مكرر داخل نفس الكشف"}
+                          </li>
+                        ))}
+                    </ul>
+                  </div>
+                )}
+
+                {rosterStatus && (
+                  <div className="p-3.5 rounded-xl border border-emerald-200 bg-emerald-50 text-xs text-emerald-900 font-bold">
+                    {rosterStatus}
+                  </div>
+                )}
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={!rosterText.trim()}
+                    onClick={() => setRosterPreviewChecked(true)}
+                    className="min-h-[46px] px-5 py-2.5 rounded-xl border border-slate-300 bg-slate-50 text-xs font-bold text-[#0F294A] hover:bg-slate-100 disabled:opacity-40"
+                  >
+                    معاينة وفحص الأسماء ({rosterAnalysis.parsed.length})
+                  </button>
+                  <button
+                    type="button"
+                    disabled={
+                      !rosterText.trim() ||
+                      (rosterAnalysis.conflictCount > 0 && !rosterPreviewChecked)
+                    }
+                    onClick={() => {
+                      handleBulkUploadRoster();
+                      setRosterPreviewChecked(false);
+                    }}
+                    className="min-h-[46px] px-6 py-2.5 rounded-xl bg-emerald-700 text-white text-xs font-bold hover:bg-emerald-800 disabled:opacity-40 flex items-center gap-2"
+                  >
+                    <Upload className="w-4 h-4" />
+                    {rosterAnalysis.conflictCount > 0 && !rosterPreviewChecked
+                      ? "راجع التنبيه أولاً ثم احفظ"
+                      : "اعتماد الاستيراد وتوليد الأكواد"}
+                  </button>
+                </div>
               </div>
 
-              <div className="flex flex-wrap items-center gap-3">
-                <select
-                  value={rosterYear}
-                  onChange={(e) => setRosterYear(Number(e.target.value) as 1 | 2 | 3 | 4)}
-                  className="px-3 py-2 rounded-xl border border-slate-300 text-xs bg-slate-50 font-semibold"
-                >
-                  <option value={1}>سنة أولى</option>
-                  <option value={2}>سنة ثانية</option>
-                  <option value={3}>سنة ثالثة</option>
-                  <option value={4}>سنة رابعة</option>
-                </select>
-                <select
-                  value={rosterSem}
-                  onChange={(e) => setRosterSem(Number(e.target.value) as 1 | 2)}
-                  className="px-3 py-2 rounded-xl border border-slate-300 text-xs bg-slate-50 font-semibold"
-                >
-                  <option value={1}>فصل أول</option>
-                  <option value={2}>فصل ثاني</option>
-                </select>
+              {/* Monthly Excel Backup Card */}
+              <div className="rounded-2xl border border-slate-200 bg-white p-5 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h3 className="text-base font-bold text-[#0F294A] flex items-center gap-2">
+                      <Download className="w-5 h-5 text-emerald-700" />
+                      النسخة الاحتياطية لبيانات القسم
+                    </h3>
+                    <p className="text-xs text-slate-500 mt-0.5">
+                      ملف متكامل يضم الطلاب والأكواد والمواد والدكاترة والدرجات بتاريخ النسخة.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const { exportedAt } = exportFullExcelBackup(state);
+                      onRecordBackupDownloaded?.(exportedAt);
+                      onNotify("تم تنزيل النسخة الاحتياطية الشاملة بنجاح.");
+                    }}
+                    className="min-h-[42px] px-5 py-2 rounded-xl bg-[#0F294A] text-white text-xs font-bold hover:bg-blue-950 flex items-center gap-2"
+                  >
+                    <FileSpreadsheet className="w-4 h-4" />
+                    نسخة احتياطية شاملة
+                  </button>
+                </div>
 
-                <label className="cursor-pointer px-4 py-2 rounded-xl border border-slate-300 bg-slate-50 text-xs font-bold text-[#0F294A] hover:bg-slate-100 flex items-center gap-1.5">
-                  <Upload className="w-3.5 h-3.5" />
-                  اختيار ملف كشف
-                  <input
-                    type="file"
-                    accept=".txt,.csv"
-                    onChange={handleRosterFileUpload}
-                    className="hidden"
-                  />
-                </label>
+                {backupStatus.needsMonthlyReminder ? (
+                  <div className="p-3 rounded-xl border border-amber-200 bg-amber-50 text-xs font-bold text-amber-950">
+                    تذكير شهري: {backupStatus.daysAgo === null ? "لم يتم أخذ نسخة احتياطية هذا الشهر بعد." : `مر ${backupStatus.daysAgo} يوماً على آخر نسخة احتياطية — يُنصح بحفظ نسخة اليوم.`}
+                  </div>
+                ) : (
+                  <div className="text-xs text-emerald-700 font-semibold">
+                    آخر نسخة احتياطية محفوظة بتاريخ{" "}
+                    <span className="font-mono-num">{state.lastBackupAt?.slice(0, 10)}</span>.
+                  </div>
+                )}
               </div>
 
-              <textarea
-                rows={6}
-                value={rosterText}
-                onChange={(e) => setRosterText(e.target.value)}
-                placeholder={"أحمد محمد علي\nفاطمة خالد الصنعاني\nيوسف عبد الرحمن"}
-                className="w-full p-4 rounded-xl border border-slate-300 text-xs bg-slate-50 focus:outline-none focus:border-[#0F294A]"
-              />
+              {/* Cohort Year Promotion with Preview & Isolated Old-Year Archive */}
+              {onPromoteCohort && (
+                <div className="rounded-2xl border border-slate-200 bg-white p-5 space-y-3">
+                  <div>
+                    <h3 className="text-base font-bold text-[#0F294A] flex items-center gap-2">
+                      <ArrowUpRight className="w-5 h-5 text-emerald-700" />
+                      نقل دفعة كاملة لسنة جديدة
+                    </h3>
+                    <p className="text-xs text-slate-500 mt-0.5">
+                      يرقّي طلاب الدفعة للسنة التالية مع حفظ درجات السنة السابقة في الأرشيف منفصلة دون خلط.
+                    </p>
+                  </div>
 
-              {rosterStatus && (
-                <div className="p-3.5 rounded-xl border border-emerald-200 bg-emerald-50 text-xs text-emerald-900 font-bold">
-                  {rosterStatus}
+                  <div className="flex flex-wrap items-center gap-2">
+                    <select
+                      value={promoteYear}
+                      onChange={(e) => {
+                        setPromoteYear(Number(e.target.value) as 1 | 2 | 3);
+                        setShowPromotePreview(false);
+                      }}
+                      className="px-3 py-2 rounded-xl border border-slate-300 bg-slate-50 text-xs font-bold"
+                    >
+                      <option value={1}>نقل طلاب السنة الأولى ← الثانية</option>
+                      <option value={2}>نقل طلاب السنة الثانية ← الثالثة</option>
+                      <option value={3}>نقل طلاب السنة الثالثة ← الرابعة</option>
+                    </select>
+                    <button
+                      type="button"
+                      onClick={() => setShowPromotePreview((v) => !v)}
+                      className="min-h-[40px] px-4 py-2 rounded-xl border border-[#0F294A] text-xs font-bold text-[#0F294A] hover:bg-slate-50"
+                    >
+                      معاينة قبل التنفيذ
+                    </button>
+                  </div>
+
+                  {showPromotePreview && (() => {
+                    const cohortCount = state.accounts.filter(
+                      (a) => a.role === "student" && a.year === promoteYear && a.isActive !== false
+                    ).length;
+                    const oldRecordsCount = state.completions.filter((c) => {
+                      if (c.archivedCohort) return false;
+                      const acc = state.accounts.find((a) => a.code === c.studentCode);
+                      return acc?.year === promoteYear;
+                    }).length;
+
+                    return (
+                      <div className="p-4 rounded-xl border border-blue-200 bg-blue-50/70 space-y-3 text-xs">
+                        <div className="font-bold text-[#0F294A]">
+                          معاينة الترحيل: سيتم نقل <strong>{cohortCount}</strong> طالب من{" "}
+                          {YEAR_LABELS[promoteYear]} إلى{" "}
+                          {YEAR_LABELS[(promoteYear + 1) as 2 | 3 | 4]}، وأرشفة{" "}
+                          <strong>{oldRecordsCount}</strong> سجل درجات قديم بشكل منفصل.
+                        </div>
+                        <button
+                          type="button"
+                          disabled={cohortCount === 0}
+                          onClick={() => {
+                            onPromoteCohort(promoteYear);
+                            setShowPromotePreview(false);
+                          }}
+                          className="px-5 py-2 rounded-xl bg-emerald-700 text-white font-bold disabled:opacity-40"
+                        >
+                          تأكيد نقل الدفعة الآن
+                        </button>
+                      </div>
+                    );
+                  })()}
                 </div>
               )}
-
-              <button
-                type="button"
-                disabled={!rosterText.trim()}
-                onClick={handleBulkUploadRoster}
-                className="min-h-[46px] px-6 py-2.5 rounded-xl bg-emerald-700 text-white text-xs font-bold hover:bg-emerald-800 disabled:opacity-40 flex items-center gap-2"
-              >
-                <Upload className="w-4 h-4" />
-                استيراد الكشف وتوليد الأكواد تلقائياً
-              </button>
             </div>
           )}
         </div>
@@ -1311,7 +2121,7 @@ export const StaffViews: React.FC<StaffViewsProps> = ({
               <div>
                 <h2 className="text-xl font-bold text-[#0F294A]">حسابي</h2>
                 <p className="text-xs text-slate-500 mt-0.5">
-                  بيانات حسابك الشخصي في منصة EnglishLab
+                  بيانات حسابك وإعدادات الخط والصوت
                 </p>
               </div>
             </div>
@@ -1333,6 +2143,46 @@ export const StaffViews: React.FC<StaffViewsProps> = ({
                 </div>
               )}
             </div>
+
+            {/* Font Size & Voice Speed Controls */}
+            {(onUpdateFontScale || onUpdateSpeechSpeed) && (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-slate-100">
+                {onUpdateFontScale && (
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-500 mb-1">
+                      حجم الخط
+                    </label>
+                    <select
+                      value={state.fontScale || "normal"}
+                      onChange={(e) => onUpdateFontScale(e.target.value as FontScaleMode)}
+                      className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs font-bold"
+                    >
+                      <option value="normal">عادي</option>
+                      <option value="large">كبير</option>
+                      <option value="xlarge">كبير جداً</option>
+                    </select>
+                  </div>
+                )}
+
+                {onUpdateSpeechSpeed && (
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-500 mb-1">
+                      سرعة الصوت
+                    </label>
+                    <select
+                      value={state.speechSpeed || "normal"}
+                      onChange={(e) =>
+                        onUpdateSpeechSpeed(e.target.value as SpeechSpeedMode)
+                      }
+                      className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs font-bold"
+                    >
+                      <option value="normal">عادي (سرعة طبيعية)</option>
+                      <option value="slow">بطيء (للتعلم)</option>
+                    </select>
+                  </div>
+                )}
+              </div>
+            )}
 
             <div className="p-4 rounded-xl border border-slate-200 bg-white flex items-center justify-between text-xs">
               <span className="font-semibold text-slate-700">حالة الاتصال بالمزامنة:</span>
@@ -1356,6 +2206,26 @@ export const StaffViews: React.FC<StaffViewsProps> = ({
                 استعراض الأرشيف الشهري للقسم
               </button>
             )}
+
+            {/* Install App Card */}
+            <PWAInstallButton variant="card" />
+
+            {/* Help / Support Card */}
+            <div className="space-y-2">
+              <button
+                type="button"
+                onClick={() => setShowSupportHelp((v) => !v)}
+                className="w-full min-h-[44px] px-4 py-2.5 rounded-xl border border-slate-300 bg-slate-50 text-xs font-bold text-[#0F294A] hover:bg-slate-100 flex items-center justify-center gap-2"
+              >
+                <HelpCircle className="w-4 h-4 text-emerald-700" />
+                عندي مشكلة
+              </button>
+              {showSupportHelp && (
+                <div className="p-4 rounded-xl border border-amber-200 bg-amber-50 text-xs font-bold text-amber-950 text-center">
+                  الطالب يراجع دكتور المادة، والدكتور يراجع رئيس القسم.
+                </div>
+              )}
+            </div>
 
             <button
               type="button"

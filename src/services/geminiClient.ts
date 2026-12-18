@@ -338,7 +338,7 @@ export function buildLocalFallbackLesson(payload: ConvertCoursePayload): LessonP
       { id: "cd3", role: "A", speakerName: "Doctor", en: "Good! Can you use one new word from our vocabulary list?", ar: "جيد! هل يمكنك استخدام كلمة جديدة من قائمة المفردات؟`".replace("`", "") },
       { id: "cd4", role: "B", speakerName: "Student", en: vocabulary[0].example, ar: `مثال تطبيقي على كلمة ${vocabulary[0].word}.` },
       { id: "cd5", role: "A", speakerName: "Doctor", en: "Excellent! Practice reading it aloud twice tonight.", ar: "ممتاز! تدرب على قراءتها بصوت عالٍ مرتين الليلة." },
-      { id: "cd6", role: "B", speakerName: "Student", en: "I have saved the pack offline to review it anytime.", ar: "لقد حفظت الحزمة أوفلاين لمراجعتها في أي وقت." },
+      { id: "cd6", role: "B", speakerName: "Student", en: "I have saved the pack offline to review it anytime.", ar: "لقد حفظت الحزمة للمذاكرة دون إنترنت في أي وقت." },
     ],
     summaryPromptEn: `Summarize the core ideas of this ${payload.subjectName} lecture in 2 clear English sentences.`,
     summaryPromptAr: `لخص الأفكار الجوهرية لهذه المحاضرة في جملتين واضحتين بالإنجليزية.`,
@@ -806,6 +806,7 @@ export function buildLocalFallbackStory(payload: GenerateStoryPayload): LessonPa
     version: 1,
     bundleSizeKb: 42,
     unlockedByDefault: true,
+    storyGraded: false,
     listeningPassage: sentences.join(" "),
     listeningSentences: sentences,
     vocabulary,
@@ -886,8 +887,8 @@ export function buildLocalFallbackStory(payload: GenerateStoryPayload): LessonPa
       checksAr: [
         "ربط كل سؤال بدليل جملة من نص القصة",
         "توزيع قياسي: 4 سهلة + 4 متوسطة + 2 صعبة",
-        "توافق المفردات الثماني مع السنة والمستوى CEFR",
-        "صلاحية الأسئلة للعمل أوفلاين بالكامل دون إعادة ذكاء",
+        "توافق المفردات الثماني مع السنة والمستوى اللغوي",
+        "صلاحية الأسئلة للعمل دون إنترنت بالكامل",
       ],
     },
   };

@@ -13,6 +13,7 @@ import {
   Flame,
   GraduationCap,
   Headphones,
+  HelpCircle,
   Layers,
   Lock,
   LockOpen,
@@ -20,10 +21,10 @@ import {
   Mic,
   MicOff,
   Play,
-  RotateCcw,
   Search,
   ShieldAlert,
   Sparkles,
+  Trash2,
   Trophy,
   UserCheck,
   Volume2,
@@ -43,6 +44,7 @@ import {
   DictionaryMasteryStatus,
   EnglishLabState,
   ErrorBankItem,
+  FontScaleMode,
   GrammarMasteryStatus,
   LastRecordingSnapshot,
   LessonPackage,
@@ -54,6 +56,8 @@ import {
   createSpeechRecognizer,
   isSpeechRecognitionSupported,
   mapSpeechErrorToArabic,
+  speakEnglish,
+  speechRateFromMode,
   SpeechSpeedMode,
 } from "../services/speechService";
 import {
@@ -63,6 +67,8 @@ import {
 } from "../services/contextualLearningService";
 import { UnifiedWordCard } from "./UnifiedWordCard";
 import { ContextualGrammarBlock } from "./ContextualGrammarBlock";
+import { PWAInstallButton } from "./PWAInstallButton";
+import { isLessonVisibleToStudent } from "../services/storageService";
 
 export type StudentTab = "home" | "curriculum" | "stories" | "errors" | "progress" | "account";
 
@@ -75,6 +81,7 @@ interface StudentViewsProps {
   onChangeTab: (tab: StudentTab) => void;
   onOpenLesson: (lesson: LessonPackage, remediateIds?: string[]) => void;
   onDownloadBundle: (lessonId: string) => void;
+  onRemoveBundle: (lessonId: string) => void;
   onUnlockStory: (storyId: string, costXp: number) => void;
   onFixErrorDrill: (errorId: string, isCorrect: boolean) => void;
   onSaveWordToReview: (item: UnifiedDictionaryWord) => void;
@@ -97,6 +104,7 @@ interface StudentViewsProps {
     dailyReminderTime?: string;
   }) => void;
   onUpdateSpeechSpeed: (speed: SpeechSpeedMode) => void;
+  onUpdateFontScale: (scale: FontScaleMode) => void;
   onSaveLastRecording: (snapshot: LastRecordingSnapshot) => void;
   onOpenVoiceCheck: () => void;
   onToggleDailyStep: (stepKey: string) => void;
@@ -127,6 +135,7 @@ export const StudentViews: React.FC<StudentViewsProps> = ({
   onChangeTab,
   onOpenLesson,
   onDownloadBundle,
+  onRemoveBundle,
   onUnlockStory,
   onFixErrorDrill,
   onSaveWordToReview,
@@ -138,6 +147,7 @@ export const StudentViews: React.FC<StudentViewsProps> = ({
   onSaveWeeklySim,
   onUpdateStudentPrefs,
   onUpdateSpeechSpeed,
+  onUpdateFontScale,
   onSaveLastRecording,
   onOpenVoiceCheck,
   onToggleDailyStep,
@@ -148,8 +158,12 @@ export const StudentViews: React.FC<StudentViewsProps> = ({
   const [drillSelected, setDrillSelected] = useState("");
   const [drillResult, setDrillResult] = useState<"correct" | "wrong" | null>(null);
 
-  // Review Tab 3-section switcher & filters (SRS / Comprehensive Dictionary / Grammar Map)
-  const [reviewSection, setReviewSection] = useState<"srs" | "dictionary" | "grammar">("srs");
+  // Review Tab section switcher & filters
+  const [reviewSection, setReviewSection] = useState<"srs" | "my_words" | "dictionary" | "grammar">("srs");
+  const [myWordsSearch, setMyWordsSearch] = useState("");
+  const [myWordsPracticeActive, setMyWordsPracticeActive] = useState(false);
+  const [myWordsPracticeIdx, setMyWordsPracticeIdx] = useState(0);
+  const [myWordsPracticePicked, setMyWordsPracticePicked] = useState<string | null>(null);
   const [dictSearch, setDictSearch] = useState("");
   const [dictScope, setDictScope] = useState<
     "all" | "saved" | "curriculum" | "stories" | "errors"
@@ -167,6 +181,7 @@ export const StudentViews: React.FC<StudentViewsProps> = ({
   >("all");
   const [activeGrammarRule, setActiveGrammarRule] =
     useState<GrammarMapEntryWithStats | null>(null);
+  const [showSupportHelp, setShowSupportHelp] = useState(false);
 
   // Placement test modal
   const [showPlacement, setShowPlacement] = useState(false);
@@ -201,13 +216,20 @@ export const StudentViews: React.FC<StudentViewsProps> = ({
         (l) =>
           l.kind === "curriculum" &&
           l.year === user.year &&
-          l.semester === user.semester
+          l.semester === user.semester &&
+          isLessonVisibleToStudent(l)
       ),
     [state.lessons, user.year, user.semester]
   );
 
   const yearStories = useMemo(
-    () => state.lessons.filter((l) => l.kind === "story" && l.year === user.year),
+    () =>
+      state.lessons.filter(
+        (l) =>
+          l.kind === "story" &&
+          l.year === user.year &&
+          isLessonVisibleToStudent(l)
+      ),
     [state.lessons, user.year]
   );
 
@@ -260,14 +282,16 @@ export const StudentViews: React.FC<StudentViewsProps> = ({
     [state.errorBank, user.code]
   );
 
-  const top5Errors = useMemo(() => {
+  // Only active (unmastered, fixedCount < 3) errors remain visible in the active review bank
+  const activeErrors = useMemo(() => {
     return [...myErrors]
-      .sort((a, b) => Number(a.mastered) - Number(b.mastered) || b.occurrences - a.occurrences)
+      .filter((e) => !e.mastered && e.fixedCount < 3)
+      .sort((a, b) => b.occurrences - a.occurrences)
       .slice(0, 5);
   }, [myErrors]);
 
   const dueErrors = useMemo(
-    () => myErrors.filter((e) => !e.mastered && e.nextReviewAt <= todayStr),
+    () => myErrors.filter((e) => !e.mastered && e.fixedCount < 3 && e.nextReviewAt <= todayStr),
     [myErrors, todayStr]
   );
 
@@ -282,6 +306,25 @@ export const StudentViews: React.FC<StudentViewsProps> = ({
         .filter((d) => d.savedByStudent)
         .sort((a, b) => a.nextReviewDate.localeCompare(b.nextReviewDate)),
     [unifiedDictionary]
+  );
+
+  const filteredMyWords = useMemo(() => {
+    const q = myWordsSearch.trim().toLowerCase();
+    if (!q) return savedUnifiedWords;
+    return savedUnifiedWords.filter((item) =>
+      `${item.word} ${item.arabicMeaning} ${item.primaryExample}`.toLowerCase().includes(q)
+    );
+  }, [savedUnifiedWords, myWordsSearch]);
+
+  const downloadedBundles = useMemo(() => {
+    return state.downloadedLessonIds
+      .map((id) => state.lessons.find((l) => l.id === id))
+      .filter((l): l is LessonPackage => Boolean(l));
+  }, [state.downloadedLessonIds, state.lessons]);
+
+  const totalDownloadedKb = useMemo(
+    () => downloadedBundles.reduce((sum, l) => sum + (l.bundleSizeKb || 42), 0),
+    [downloadedBundles]
   );
 
   const filteredDictionary = useMemo(() => {
@@ -683,7 +726,7 @@ export const StudentViews: React.FC<StudentViewsProps> = ({
                                   }`}
                                 >
                                   <Download className="w-3.5 h-3.5" />
-                                  {downloaded ? "محفوظ أوفلاين" : "تنزيل"}
+                                  {downloaded ? "محفوظ دون إنترنت" : "حفظ دون إنترنت"}
                                 </button>
                               </div>
                             )}
@@ -760,6 +803,10 @@ export const StudentViews: React.FC<StudentViewsProps> = ({
                                 <span aria-hidden="true">·</span>
                                 <span className="tabular-nums">
                                   {st.listeningTargetSeconds} ثانية
+                                </span>
+                                <span aria-hidden="true">·</span>
+                                <span className={st.storyGraded ? "text-[#0F294A] font-bold" : "text-slate-500"}>
+                                  {st.storyGraded ? "بدرجة معتمدة" : "تدريب بلا درجة"}
                                 </span>
                               </div>
                               {isUnlocked ? (
@@ -863,17 +910,17 @@ export const StudentViews: React.FC<StudentViewsProps> = ({
               )}
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
               <button
                 type="button"
                 onClick={() => setReviewSection("srs")}
-                className={`min-h-[46px] px-4 py-2.5 rounded-xl border text-right transition-colors flex items-center justify-between gap-2 ${
+                className={`min-h-[46px] px-3 py-2.5 rounded-xl border text-right transition-colors flex items-center justify-between gap-2 ${
                   reviewSection === "srs"
                     ? "bg-[#0F294A] border-[#0F294A] text-white"
                     : "bg-slate-50 border-slate-200 text-slate-700 hover:border-[#0F294A]"
                 }`}
               >
-                <span className="flex items-center gap-2 text-xs font-bold">
+                <span className="flex items-center gap-1.5 text-xs font-bold">
                   <ShieldAlert className="w-4 h-4 shrink-0" />
                   1. الأخطاء المتكررة
                 </span>
@@ -882,44 +929,66 @@ export const StudentViews: React.FC<StudentViewsProps> = ({
                     reviewSection === "srs" ? "text-emerald-300" : "text-slate-500"
                   }`}
                 >
-                  {dueErrors.length + dueDict.length} مستحقة
+                  {dueErrors.length}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setReviewSection("my_words")}
+                className={`min-h-[46px] px-3 py-2.5 rounded-xl border text-right transition-colors flex items-center justify-between gap-2 ${
+                  reviewSection === "my_words"
+                    ? "bg-[#0F294A] border-[#0F294A] text-white"
+                    : "bg-slate-50 border-slate-200 text-slate-700 hover:border-[#0F294A]"
+                }`}
+              >
+                <span className="flex items-center gap-1.5 text-xs font-bold">
+                  <BookMarked className="w-4 h-4 shrink-0" />
+                  2. كلماتي
+                </span>
+                <span
+                  className={`font-mono-num text-[11px] font-bold ${
+                    reviewSection === "my_words" ? "text-emerald-300" : "text-slate-500"
+                  }`}
+                >
+                  {savedUnifiedWords.length}
                 </span>
               </button>
 
               <button
                 type="button"
                 onClick={() => setReviewSection("dictionary")}
-                className={`min-h-[46px] px-4 py-2.5 rounded-xl border text-right transition-colors flex items-center justify-between gap-2 ${
+                className={`min-h-[46px] px-3 py-2.5 rounded-xl border text-right transition-colors flex items-center justify-between gap-2 ${
                   reviewSection === "dictionary"
                     ? "bg-[#0F294A] border-[#0F294A] text-white"
                     : "bg-slate-50 border-slate-200 text-slate-700 hover:border-[#0F294A]"
                 }`}
               >
-                <span className="flex items-center gap-2 text-xs font-bold">
+                <span className="flex items-center gap-1.5 text-xs font-bold">
                   <BookText className="w-4 h-4 shrink-0" />
-                  2. القاموس
+                  3. القاموس
                 </span>
                 <span
                   className={`font-mono-num text-[11px] font-bold ${
                     reviewSection === "dictionary" ? "text-emerald-300" : "text-slate-500"
                   }`}
                 >
-                  {unifiedDictionary.length} كلمة
+                  {unifiedDictionary.length}
                 </span>
               </button>
 
               <button
                 type="button"
                 onClick={() => setReviewSection("grammar")}
-                className={`min-h-[46px] px-4 py-2.5 rounded-xl border text-right transition-colors flex items-center justify-between gap-2 ${
+                className={`min-h-[46px] px-3 py-2.5 rounded-xl border text-right transition-colors flex items-center justify-between gap-2 ${
                   reviewSection === "grammar"
                     ? "bg-[#0F294A] border-[#0F294A] text-white"
                     : "bg-slate-50 border-slate-200 text-slate-700 hover:border-[#0F294A]"
                 }`}
               >
-                <span className="flex items-center gap-2 text-xs font-bold">
+                <span className="flex items-center gap-1.5 text-xs font-bold">
                   <Layers className="w-4 h-4 shrink-0" />
-                  3. خريطة القواعد
+                  4. خريطة القواعد
                 </span>
                 <span
                   className={`font-mono-num text-[11px] font-bold ${
@@ -933,72 +1002,76 @@ export const StudentViews: React.FC<StudentViewsProps> = ({
             </div>
           </section>
 
-          {/* SECTION 1: SRS REVIEW & TOP 5 RECURRING ERRORS */}
+          {/* SECTION 1: 3-STEP ERROR MASTERY REVIEW */}
           {reviewSection === "srs" && (
             <div className="space-y-6">
-              {/* Top 5 Recurring Errors & Repair Progress */}
               <section className="rounded-2xl border border-slate-200 bg-white p-5 space-y-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
                     <h3 className="text-lg font-bold text-[#0F294A]">
-                      بنك أخطائي الشخصي — أكثر 5 أخطاء وتقدم إصلاحها
+                      بنك أخطائي الشخصي — أخطاء قيد الإصلاح
                     </h3>
                     <p className="text-xs text-slate-500 mt-0.5">
-                      كل خطأ يعود بسؤال مشابه تلقائياً؛ الإجابة الصحيحة مرتين (2/2) تنقل الخطأ إلى حالة الإتقان.
+                      يختفي الخطأ تلقائياً بعد إصابته 3 مرات صحيحة متفرقة (1 من 3 ← 2 من 3 ← إتقان).
                     </p>
                   </div>
                   <span className="font-mono-num text-xs font-bold text-emerald-700">
-                    تم إصلاح {myErrors.filter((e) => e.mastered).length}/{myErrors.length}
+                    تم إتقان وإخفاء {myErrors.filter((e) => e.mastered || e.fixedCount >= 3).length} / {myErrors.length}
                   </span>
                 </div>
 
-                <div className="space-y-3">
-                  {top5Errors.map((err, index) => {
-                    const pct = Math.min(100, Math.round((err.fixedCount / 2) * 100));
-                    const isDrilling = activeDrillId === err.id;
-                    return (
-                      <div
-                        key={err.id}
-                        className="rounded-2xl border border-slate-200 bg-slate-50/60 p-4 space-y-3"
-                      >
-                        <div className="flex flex-wrap items-center justify-between gap-3">
-                          <div className="space-y-1">
-                            <div className="text-xs text-slate-500 flex flex-wrap items-center gap-2">
-                              <span className="font-mono-num font-bold text-[#0F294A]">
-                                #{index + 1}
-                              </span>
-                              <span>·</span>
-                              <span>{ERROR_CAT_LABELS[err.category]}</span>
-                              <span>·</span>
-                              <span className="tabular-nums">تكرر {err.occurrences} مرات</span>
-                              <span>·</span>
-                              <span>{err.lessonTitleAr}</span>
-                            </div>
-                            <h4 className="text-sm font-bold text-slate-900">{err.titleAr}</h4>
-                            <p className="text-xs text-slate-600">{err.explanationAr}</p>
-                          </div>
-
-                          <div className="flex items-center gap-3 shrink-0">
-                            <div className="w-28 space-y-1">
-                              <div className="flex justify-between text-[11px] font-semibold">
-                                <span>الإصلاح</span>
-                                <span className="font-mono-num">{err.fixedCount}/2</span>
+                {activeErrors.length === 0 ? (
+                  <div className="p-6 rounded-2xl border border-emerald-200 bg-emerald-50/60 text-center space-y-1.5">
+                    <div className="text-sm font-bold text-emerald-900">
+                      ممتاز! لا توجد أخطاء نشطة حالياً
+                    </div>
+                    <p className="text-xs text-slate-600">
+                      أتممت إصلاح أخطائك المتكررة بنجاح، ويمكنك متابعة دروسك أو مراجعة قسم كلماتي.
+                    </p>
+                  </div>
+                ) : (
+                  <div className="space-y-3">
+                    {activeErrors.map((err, index) => {
+                      const pct = Math.min(100, Math.round((err.fixedCount / 3) * 100));
+                      const isDrilling = activeDrillId === err.id;
+                      return (
+                        <div
+                          key={err.id}
+                          className="rounded-2xl border border-slate-200 bg-slate-50/60 p-4 space-y-3"
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-3">
+                            <div className="space-y-1">
+                              <div className="text-xs text-slate-500 flex flex-wrap items-center gap-2">
+                                <span className="font-mono-num font-bold text-[#0F294A]">
+                                  #{index + 1}
+                                </span>
+                                <span>·</span>
+                                <span>{ERROR_CAT_LABELS[err.category]}</span>
+                                <span>·</span>
+                                <span className="tabular-nums">تكرر {err.occurrences} مرات</span>
+                                <span>·</span>
+                                <span>{err.lessonTitleAr}</span>
                               </div>
-                              <div className="h-2 rounded-full bg-slate-200 overflow-hidden">
-                                <div
-                                  className={`h-full transition-all ${
-                                    err.mastered ? "bg-emerald-600" : "bg-amber-500"
-                                  }`}
-                                  style={{ width: `${pct}%` }}
-                                />
-                              </div>
+                              <h4 className="text-sm font-bold text-slate-900">{err.titleAr}</h4>
+                              <p className="text-xs text-slate-600">{err.explanationAr}</p>
                             </div>
 
-                            {err.mastered ? (
-                              <span className="text-xs font-bold text-emerald-700 flex items-center gap-1">
-                                <CheckCircle2 className="w-4 h-4" /> متقن
-                              </span>
-                            ) : (
+                            <div className="flex items-center gap-3 shrink-0">
+                              <div className="w-32 space-y-1">
+                                <div className="flex justify-between text-[11px] font-bold">
+                                  <span className="text-slate-600">تقدم الإصلاح</span>
+                                  <span className="font-mono-num text-[#0F294A]">
+                                    {err.fixedCount} من 3
+                                  </span>
+                                </div>
+                                <div className="h-2 rounded-full bg-slate-200 overflow-hidden">
+                                  <div
+                                    className="h-full bg-amber-500 transition-all"
+                                    style={{ width: `${pct}%` }}
+                                  />
+                                </div>
+                              </div>
+
                               <button
                                 type="button"
                                 onClick={() => {
@@ -1010,118 +1083,236 @@ export const StudentViews: React.FC<StudentViewsProps> = ({
                               >
                                 {isDrilling ? "إغلاق التدريب" : "تدرّب"}
                               </button>
-                            )}
+                            </div>
                           </div>
-                        </div>
 
-                        {isDrilling && (
-                          <div className="p-4 rounded-xl bg-white border border-slate-200 space-y-3">
-                            <div className="text-xs font-bold text-[#0F294A]">
-                              سؤال تثبيت القاعدة:
-                            </div>
-                            <div className="font-en text-sm font-semibold text-slate-900">
-                              {err.drillQuestion.promptEn}
-                            </div>
-                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                              {err.drillQuestion.options.map((opt) => (
+                          {isDrilling && (
+                            <div className="p-4 rounded-xl bg-white border border-slate-200 space-y-3">
+                              <div className="text-xs font-bold text-[#0F294A]">
+                                سؤال تثبيت القاعدة:
+                              </div>
+                              <div className="font-en text-sm font-semibold text-slate-900" dir="ltr">
+                                {err.drillQuestion.promptEn}
+                              </div>
+                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                                {err.drillQuestion.options.map((opt) => (
+                                  <button
+                                    key={opt}
+                                    type="button"
+                                    disabled={drillResult !== null}
+                                    onClick={() => setDrillSelected(opt)}
+                                    className={`px-3 py-2.5 rounded-xl border text-xs font-en font-semibold ${
+                                      drillResult !== null && opt === err.drillQuestion.correctAnswer
+                                        ? "bg-emerald-50 border-emerald-500 text-emerald-900"
+                                        : drillSelected === opt
+                                        ? "bg-blue-50 border-[#0F294A] text-[#0F294A]"
+                                        : "bg-slate-50 border-slate-200"
+                                    }`}
+                                  >
+                                    {opt}
+                                  </button>
+                                ))}
+                              </div>
+                              {!drillResult ? (
                                 <button
-                                  key={opt}
                                   type="button"
-                                  disabled={drillResult !== null}
-                                  onClick={() => setDrillSelected(opt)}
-                                  className={`px-3 py-2.5 rounded-xl border text-xs font-en font-semibold ${
-                                    drillResult !== null && opt === err.drillQuestion.correctAnswer
-                                      ? "bg-emerald-50 border-emerald-500 text-emerald-900"
-                                      : drillSelected === opt
-                                      ? "bg-blue-50 border-[#0F294A] text-[#0F294A]"
-                                      : "bg-slate-50 border-slate-200"
+                                  disabled={!drillSelected}
+                                  onClick={() => {
+                                    const ok = drillSelected === err.drillQuestion.correctAnswer;
+                                    setDrillResult(ok ? "correct" : "wrong");
+                                    onFixErrorDrill(err.id, ok);
+                                  }}
+                                  className="px-4 py-2 rounded-xl bg-emerald-700 text-white text-xs font-semibold disabled:opacity-40"
+                                >
+                                  تحقق وثبّت الإصلاح
+                                </button>
+                              ) : (
+                                <div
+                                  className={`text-xs p-2.5 rounded-lg ${
+                                    drillResult === "correct"
+                                      ? "bg-emerald-50 text-emerald-800"
+                                      : "bg-amber-50 text-amber-900"
                                   }`}
                                 >
-                                  {opt}
-                                </button>
-                              ))}
+                                  {drillResult === "correct"
+                                    ? err.fixedCount + 1 >= 3
+                                      ? "ممتاز! أكملت 3 مرات صحيحة متفرقة واختفى الخطأ من قائمة المراجعة."
+                                      : `ممتاز! أصبح تقدمك الآن ${err.fixedCount + 1} من 3.`
+                                    : `حاول مجدداً لاحقاً — الشرح: ${err.drillQuestion.explanationAr}`}
+                                </div>
+                              )}
                             </div>
-                            {!drillResult ? (
-                              <button
-                                type="button"
-                                disabled={!drillSelected}
-                                onClick={() => {
-                                  const ok = drillSelected === err.drillQuestion.correctAnswer;
-                                  setDrillResult(ok ? "correct" : "wrong");
-                                  onFixErrorDrill(err.id, ok);
-                                }}
-                                className="px-4 py-2 rounded-xl bg-emerald-700 text-white text-xs font-semibold disabled:opacity-40"
-                              >
-                                تحقق وثبّت الإصلاح
-                              </button>
-                            ) : (
-                              <div
-                                className={`text-xs p-2.5 rounded-lg ${
-                                  drillResult === "correct"
-                                    ? "bg-emerald-50 text-emerald-800"
-                                    : "bg-amber-50 text-amber-900"
-                                }`}
-                              >
-                                {drillResult === "correct"
-                                  ? "ممتاز! ارتفع تقدم إصلاح هذا الخطأ."
-                                  : `حاول مجدداً لاحقاً — الشرح: ${err.drillQuestion.explanationAr}`}
-                              </div>
-                            )}
-                          </div>
-                        )}
-                      </div>
-                    );
-                  })}
-                </div>
-              </section>
-
-              {/* My Saved Dictionary & SRS Queue */}
-              <section className="rounded-2xl border border-slate-200 bg-white p-5 space-y-4">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div>
-                    <h3 className="text-lg font-bold text-[#0F294A] flex items-center gap-2">
-                      <BookMarked className="w-5 h-5 text-emerald-700" />
-                      كلماتك المحفوظة للمراجعة
-                    </h3>
-                    <p className="text-xs text-slate-500 mt-0.5">
-                      البطاقات الموحدة دون تكرار: اضبط موعد المراجعة (غداً / 3 أيام / أسبوع) وتابع نطقك وإتقانك.
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => setReviewSection("dictionary")}
-                    className="px-3 py-1.5 rounded-xl border border-slate-200 text-xs font-semibold text-[#0F294A] hover:bg-slate-50"
-                  >
-                    استعراض القاموس ({unifiedDictionary.length})
-                  </button>
-                </div>
-
-                {savedUnifiedWords.length === 0 ? (
-                  <div className="p-6 rounded-2xl border border-dashed border-slate-300 text-center space-y-2">
-                    <p className="text-sm font-semibold text-slate-700">
-                      لا توجد كلمات مضافة لمراجعتك بعد.
-                    </p>
-                    <p className="text-xs text-slate-500">
-                      اضغط أي كلمة ملونة داخل القصة أو المقرر أو اختر من القاموس الشامل لإضافتها هنا.
-                    </p>
-                  </div>
-                ) : (
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                    {savedUnifiedWords.map((item) => (
-                      <UnifiedWordCard
-                        key={item.key}
-                        item={item}
-                        defaultAccent={user.accent}
-                        onSaveToReview={onSaveWordToReview}
-                        onUpdateStatus={onUpdateWordStatus}
-                        onMarkSrs={onMarkWordSrs}
-                        onRecordPronunciation={onRecordWordPronunciation}
-                      />
-                    ))}
+                          )}
+                        </div>
+                      );
+                    })}
                   </div>
                 )}
               </section>
             </div>
+          )}
+
+          {/* SECTION 2: MY WORDS (كلماتي ببطاقات وبحث وتدريب) */}
+          {reviewSection === "my_words" && (
+            <section className="rounded-2xl border border-slate-200 bg-white p-5 space-y-5">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h3 className="text-lg font-bold text-[#0F294A] flex items-center gap-2">
+                    <BookMarked className="w-5 h-5 text-emerald-700" />
+                    كلماتي المحفوظة ({savedUnifiedWords.length})
+                  </h3>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    بطاقاتك الشخصية مع البحث السريع والنطق والتدريب المباشر دون تكرار.
+                  </p>
+                </div>
+
+                {savedUnifiedWords.length >= 2 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMyWordsPracticeActive((v) => !v);
+                      setMyWordsPracticeIdx(0);
+                      setMyWordsPracticePicked(null);
+                    }}
+                    className="min-h-[40px] px-4 py-2 rounded-xl bg-emerald-700 text-white text-xs font-bold hover:bg-emerald-800 flex items-center gap-1.5"
+                  >
+                    <Sparkles className="w-4 h-4" />
+                    {myWordsPracticeActive ? "إغلاق التدريب" : "تدريب سريع على كلماتي"}
+                  </button>
+                )}
+              </div>
+
+              {/* Quick Practice Drill on Saved Words */}
+              {myWordsPracticeActive && savedUnifiedWords.length >= 2 && (() => {
+                const current =
+                  savedUnifiedWords[myWordsPracticeIdx % savedUnifiedWords.length];
+                const distractors = unifiedDictionary
+                  .filter((w) => w.key !== current.key && w.arabicMeaning !== current.arabicMeaning)
+                  .slice(0, 3)
+                  .map((w) => w.arabicMeaning);
+                const choices = [current.arabicMeaning, ...distractors].sort((a, b) =>
+                  a.localeCompare(b, "ar")
+                );
+                return (
+                  <div className="p-4 sm:p-5 rounded-2xl border-2 border-emerald-200 bg-emerald-50/40 space-y-4">
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="font-bold text-[#0F294A]">
+                        تدريب كلماتي ({(myWordsPracticeIdx % savedUnifiedWords.length) + 1} من {savedUnifiedWords.length})
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          speakEnglish(
+                            current.word,
+                            user.accent,
+                            speechRateFromMode(state.speechSpeed || "normal")
+                          )
+                        }
+                        className="px-3 py-1.5 rounded-lg bg-[#0F294A] text-white font-semibold flex items-center gap-1.5"
+                      >
+                        <Volume2 className="w-3.5 h-3.5" />
+                        اسمع الكلمة
+                      </button>
+                    </div>
+
+                    <div className="text-center py-2">
+                      <div className="font-en text-2xl font-extrabold text-[#0F294A]" dir="ltr">
+                        {current.word}
+                      </div>
+                      <div className="font-en text-xs text-slate-500 mt-0.5">{current.ipa}</div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      {choices.map((ch) => {
+                        const isPicked = myWordsPracticePicked === ch;
+                        const isCorrect = ch === current.arabicMeaning;
+                        return (
+                          <button
+                            key={ch}
+                            type="button"
+                            disabled={Boolean(myWordsPracticePicked)}
+                            onClick={() => {
+                              setMyWordsPracticePicked(ch);
+                              if (isCorrect) {
+                                onMarkWordSrs(current.key, 3);
+                              }
+                            }}
+                            className={`p-3 rounded-xl border text-xs font-bold text-right ${
+                              myWordsPracticePicked && isCorrect
+                                ? "bg-emerald-100 border-emerald-500 text-emerald-950"
+                                : myWordsPracticePicked && isPicked
+                                ? "bg-rose-50 border-rose-400 text-rose-900"
+                                : "bg-white border-slate-200 hover:border-[#0F294A]"
+                            }`}
+                          >
+                            {ch}
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    {myWordsPracticePicked && (
+                      <div className="flex items-center justify-between pt-2">
+                        <span className="text-xs font-bold text-slate-700">
+                          {myWordsPracticePicked === current.arabicMeaning
+                            ? "أحسنت! إجابة صحيحة."
+                            : `المعنى الصحيح: ${current.arabicMeaning}`}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setMyWordsPracticeIdx((i) => i + 1);
+                            setMyWordsPracticePicked(null);
+                          }}
+                          className="px-4 py-2 rounded-xl bg-[#0F294A] text-white text-xs font-bold"
+                        >
+                          الكلمة التالية
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
+
+              {/* Search in My Words */}
+              <div className="relative">
+                <Search className="w-4 h-4 text-slate-400 absolute right-3.5 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  value={myWordsSearch}
+                  onChange={(e) => setMyWordsSearch(e.target.value)}
+                  placeholder="ابحث داخل كلماتي بالعربية أو الإنجليزية..."
+                  className="w-full pr-10 pl-3 py-2.5 rounded-xl border border-slate-300 bg-slate-50 text-xs text-slate-900 focus:outline-none focus:border-[#0F294A]"
+                />
+              </div>
+
+              {filteredMyWords.length === 0 ? (
+                <div className="p-6 rounded-2xl border border-dashed border-slate-300 text-center space-y-2">
+                  <p className="text-sm font-semibold text-slate-700">
+                    {savedUnifiedWords.length === 0
+                      ? "لا توجد كلمات محفوظة في كلماتي بعد."
+                      : "لا توجد كلمات تطابق بحثك."}
+                  </p>
+                  <p className="text-xs text-slate-500">
+                    اضغط أي كلمة داخل الدرس أو القصة ثم اضغط «حفظ في كلماتي» لتظهر هنا.
+                  </p>
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                  {filteredMyWords.map((item) => (
+                    <UnifiedWordCard
+                      key={item.key}
+                      item={item}
+                      defaultAccent={user.accent}
+                      onSaveToReview={onSaveWordToReview}
+                      onUpdateStatus={onUpdateWordStatus}
+                      onMarkSrs={onMarkWordSrs}
+                      onRecordPronunciation={onRecordWordPronunciation}
+                    />
+                  ))}
+                </div>
+              )}
+            </section>
           )}
 
           {/* SECTION 2: COMPREHENSIVE OFFLINE DICTIONARY */}
@@ -1736,6 +1927,66 @@ export const StudentViews: React.FC<StudentViewsProps> = ({
             </section>
           </div>
 
+          {/* Offline Saved Bundles List (قائمة المحفوظ دون إنترنت) */}
+          <section className="rounded-2xl border border-slate-200 bg-white p-5 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="text-base font-bold text-[#0F294A] flex items-center gap-2">
+                  <Download className="w-5 h-5 text-emerald-700" />
+                  قائمة المحفوظ دون إنترنت ({downloadedBundles.length})
+                </h3>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  تستطيع فتح أي درس أو قصة محفوظة في أي وقت دون اتصال وحذفها متى شئت.
+                </p>
+              </div>
+              <span className="font-mono-num text-xs font-bold text-[#0F294A] bg-slate-100 px-3 py-1 rounded-lg">
+                الحجم الإجمالي: {totalDownloadedKb} كيلوبايت
+              </span>
+            </div>
+
+            {downloadedBundles.length === 0 ? (
+              <div className="p-4 rounded-xl border border-dashed border-slate-300 text-xs text-slate-500 text-center">
+                لم تحفظ أي درس أو قصة دون إنترنت بعد. افتح أي درس واضغط زر «حفظ دون إنترنت».
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                {downloadedBundles.map((bundle) => (
+                  <div
+                    key={bundle.id}
+                    className="p-3.5 rounded-xl border border-emerald-200 bg-emerald-50/40 flex items-center justify-between gap-3 text-xs"
+                  >
+                    <div className="min-w-0">
+                      <div className="font-bold text-slate-900 truncate">{bundle.titleAr}</div>
+                      <div className="text-[11px] text-slate-500 mt-0.5">
+                        {bundle.kind === "story" ? "قصة" : "درس مقرر"} · الحجم:{" "}
+                        <span className="font-mono-num font-semibold">
+                          {bundle.bundleSizeKb || 42} كيلوبايت
+                        </span>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => onOpenLesson(bundle)}
+                        className="px-3 py-1.5 rounded-lg bg-[#0F294A] text-white font-semibold"
+                      >
+                        فتح
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onRemoveBundle(bundle.id)}
+                        className="p-1.5 rounded-lg border border-rose-200 bg-white text-rose-700 hover:bg-rose-50"
+                        title="حذف من المحفوظ دون إنترنت"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+
           {/* Personal Monthly Archive Tree */}
           <ArchiveTreeView
             user={user}
@@ -1782,10 +2033,41 @@ export const StudentViews: React.FC<StudentViewsProps> = ({
               </span>
             </div>
 
-            {/* Study Preferences */}
+            {/* Study, Font & Audio Preferences */}
             <div className="space-y-3 pt-2 border-t border-slate-100">
-              <h3 className="text-sm font-bold text-[#0F294A]">تفضيلات المذاكرة</h3>
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+              <h3 className="text-sm font-bold text-[#0F294A]">تفضيلات المذاكرة والخط والصوت</h3>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-500 mb-1">
+                    حجم الخط
+                  </label>
+                  <select
+                    value={state.fontScale || "normal"}
+                    onChange={(e) => onUpdateFontScale(e.target.value as FontScaleMode)}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs font-bold"
+                  >
+                    <option value="normal">عادي</option>
+                    <option value="large">كبير</option>
+                    <option value="xlarge">كبير جداً</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-500 mb-1">
+                    سرعة الصوت
+                  </label>
+                  <select
+                    value={state.speechSpeed || "normal"}
+                    onChange={(e) =>
+                      onUpdateSpeechSpeed(e.target.value as SpeechSpeedMode)
+                    }
+                    className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs font-bold"
+                  >
+                    <option value="normal">عادي (سرعة طبيعية)</option>
+                    <option value="slow">بطيء (للتعلم)</option>
+                  </select>
+                </div>
+
                 <div>
                   <label className="block text-[11px] font-semibold text-slate-500 mb-1">
                     الهدف اليومي
@@ -1816,22 +2098,6 @@ export const StudentViews: React.FC<StudentViewsProps> = ({
                   >
                     <option value="en-US">الأمريكية</option>
                     <option value="en-GB">البريطانية</option>
-                  </select>
-                </div>
-
-                <div>
-                  <label className="block text-[11px] font-semibold text-slate-500 mb-1">
-                    سرعة النطق الافتراضية
-                  </label>
-                  <select
-                    value={state.speechSpeed || "normal"}
-                    onChange={(e) =>
-                      onUpdateSpeechSpeed(e.target.value as SpeechSpeedMode)
-                    }
-                    className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs"
-                  >
-                    <option value="normal">عادي (سرعة طبيعية)</option>
-                    <option value="slow">بطيء (للتعلم)</option>
                   </select>
                 </div>
 
@@ -1870,6 +2136,26 @@ export const StudentViews: React.FC<StudentViewsProps> = ({
               >
                 تجربة الصوت
               </button>
+            </div>
+
+            {/* Install App Card */}
+            <PWAInstallButton variant="card" />
+
+            {/* Help / Support Card */}
+            <div className="space-y-2">
+              <button
+                type="button"
+                onClick={() => setShowSupportHelp((v) => !v)}
+                className="w-full min-h-[44px] px-4 py-2.5 rounded-xl border border-slate-300 bg-slate-50 text-xs font-bold text-[#0F294A] hover:bg-slate-100 flex items-center justify-center gap-2"
+              >
+                <HelpCircle className="w-4 h-4 text-emerald-700" />
+                عندي مشكلة
+              </button>
+              {showSupportHelp && (
+                <div className="p-4 rounded-xl border border-amber-200 bg-amber-50 text-xs font-bold text-amber-950 text-center">
+                  الطالب يراجع دكتور المادة، والدكتور يراجع رئيس القسم.
+                </div>
+              )}
             </div>
 
             {onLogout && (
