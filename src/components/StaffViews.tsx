@@ -133,6 +133,7 @@ interface StaffViewsProps {
   onRestoreArchiveVersion: (entry: ArchiveEntry) => void;
   onToggleLockSemester: (semesterKey: string) => void;
   onImportBackup: (jsonText: string) => void;
+  onToggleAppFreeze?: () => void;
   onLogout: () => void;
   onChangeTab?: (tab: StaffTab) => void;
 }
@@ -163,6 +164,7 @@ export const StaffViews: React.FC<StaffViewsProps> = ({
   onPromoteCohort,
   onUpdateFontScale,
   onUpdateSpeechSpeed,
+  onToggleAppFreeze,
   onLogout,
   onChangeTab,
 }) => {
@@ -2676,6 +2678,27 @@ export const StaffViews: React.FC<StaffViewsProps> = ({
                 </div>
               )}
             </div>
+
+            {isAdmin && onToggleAppFreeze && (
+              <div className="p-4 rounded-xl border border-rose-200 bg-rose-50 space-y-3">
+                <div className="text-xs font-bold text-rose-950 flex items-center gap-2">
+                  <ShieldCheck className="w-4 h-4 text-rose-600" />
+                  صلاحية المشرف العام (تجميد التطبيق كلياً)
+                </div>
+                <p className="text-[11px] text-rose-800 leading-relaxed">
+                  هذه الصلاحية خاصة بأدمن القسم (أ. نبيل الزريقي) لتعطيل استخدام التطبيق كلياً عند الحاجة.
+                </p>
+                <button
+                  type="button"
+                  onClick={onToggleAppFreeze}
+                  className={`w-full min-h-[44px] px-4 py-2.5 rounded-xl text-xs font-bold text-white transition-colors flex items-center justify-center gap-2 ${
+                    state.isAppFrozen ? "bg-emerald-600 hover:bg-emerald-700" : "bg-rose-600 hover:bg-rose-700"
+                  }`}
+                >
+                  {state.isAppFrozen ? "إلغاء تجميد التطبيق كلياً وإعادة تفعيله" : "تجميد التطبيق كلياً على كافة المستخدمين"}
+                </button>
+              </div>
+            )}
 
             {/* Font Size & Voice Speed Controls */}
             {(onUpdateFontScale || onUpdateSpeechSpeed) && (

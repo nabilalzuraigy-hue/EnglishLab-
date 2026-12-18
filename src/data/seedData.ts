@@ -104,8 +104,8 @@ export const INITIAL_ACCOUNTS: UserAccount[] = [
   },
   {
     code: "ADMIN-001",
-    nameAr: "أ. نبيل الزرايقي",
-    nameEn: "Nabil Al-Zuraigy",
+    nameAr: "أ. نبيل الزريقي",
+    nameEn: "Nabil Al-Zuraiqi",
     role: "admin",
     year: 1,
     semester: 1,

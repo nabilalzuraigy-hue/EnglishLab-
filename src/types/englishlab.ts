@@ -554,4 +554,5 @@ export interface EnglishLabState {
   academicYearLabel?: string;
   lastRecording?: LastRecordingSnapshot;
   studentProfiles?: Record<string, StudentSkillProfile>;
+  isAppFrozen?: boolean;
 }

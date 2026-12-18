@@ -923,6 +923,26 @@ export default function App() {
 
   return (
     <div className="min-h-screen w-full max-w-full overflow-x-clip bg-slate-50 text-slate-900 pb-24 md:pb-8">
+      {state.isAppFrozen && currentUser.role !== "admin" && (
+        <div className="fixed inset-0 z-50 bg-slate-900/80 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl max-w-md w-full p-6 text-center space-y-4 shadow-2xl border border-rose-200">
+            <div className="w-14 h-14 bg-rose-100 text-rose-600 rounded-2xl flex items-center justify-center mx-auto">
+              <ShieldAlert className="w-8 h-8" />
+            </div>
+            <h2 className="text-xl font-bold text-slate-900">التطبيق مجمد مؤقتاً</h2>
+            <p className="text-xs text-slate-600 leading-relaxed">
+              تم تجميد التطبيق كلياً من قبل الإدارة (أ. نبيل الزريقي). يرجى مراجعة إدارة القسم أو العودة لاحقاً.
+            </p>
+            <button
+              type="button"
+              onClick={handleLogout}
+              className="w-full py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold transition-colors"
+            >
+              تسجيل الخروج
+            </button>
+          </div>
+        </div>
+      )}
       {/* TOP BAR (Strict 3-zone header: Brand — Nav Links — Single Primary Action) */}
       <header className="sticky top-0 z-30 h-14 w-full bg-white/95 backdrop-blur-md border-b border-slate-200 px-2.5 sm:px-6">
         <div className="max-w-7xl mx-auto h-full flex items-center justify-between gap-2 sm:gap-6 min-w-0">
@@ -1312,6 +1332,14 @@ export default function App() {
             }}
             onLogout={handleLogout}
             onChangeTab={setStaffTab}
+            onToggleAppFreeze={() => {
+              setState((prev) => ({ ...prev, isAppFrozen: !prev.isAppFrozen }));
+              showToast(
+                state.isAppFrozen
+                  ? "تم إلغاء تجميد التطبيق وإعادة تفعيله للجميع."
+                  : "تم تجميد التطبيق كلياً بنجاح."
+              );
+            }}
             onAddSubject={(sub) => {
               setState((prev) => ({
                 ...prev,
