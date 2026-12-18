@@ -832,6 +832,11 @@ export default function App() {
       <div className="min-h-screen bg-slate-50 flex items-center justify-center p-4">
         <div className="max-w-md w-full bg-white rounded-3xl border border-slate-200 p-8 shadow-xl space-y-6 text-center">
           <div>
+            <img
+              src="/department-header-icon.png"
+              alt="قسم اللغة الإنجليزية - جامعة إب"
+              className="w-20 h-20 mx-auto mb-3 rounded-2xl border border-slate-200 bg-white p-1.5 object-contain shadow-xs"
+            />
             <div className="text-3xl font-extrabold text-[#0F294A] tracking-tight mb-1">
               EnglishLab
             </div>
@@ -897,7 +902,7 @@ export default function App() {
       {/* TOP BAR (Strict 3-zone header: Brand — Nav Links — Single Primary Action) */}
       <header className="sticky top-0 z-30 h-14 bg-white/95 backdrop-blur-md border-b border-slate-200 px-4 sm:px-6">
         <div className="max-w-7xl mx-auto h-full flex items-center justify-between gap-4 sm:gap-8">
-          {/* Zone 1: Wordmark */}
+          {/* Zone 1: Wordmark + Department Icon */}
           <button
             type="button"
             onClick={() =>
@@ -907,6 +912,11 @@ export default function App() {
             }
             className="text-lg sm:text-xl font-extrabold tracking-tight text-[#0F294A] whitespace-nowrap shrink-0 flex items-center gap-2"
           >
+            <img
+              src="/department-header-icon.png"
+              alt="شعار قسم اللغة الإنجليزية"
+              className="w-9 h-9 rounded-xl border border-slate-200 bg-white p-0.5 object-contain shrink-0"
+            />
             <span className="font-en">EnglishLab</span>
           </button>
 

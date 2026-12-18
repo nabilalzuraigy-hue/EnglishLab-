@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { CheckCircle2, Download, Smartphone, X } from "lucide-react";
+import { CheckCircle2, X } from "lucide-react";
 import { usePWAInstall } from "../hooks/usePWAInstall";
 
 interface PWAInstallButtonProps {
@@ -46,11 +46,11 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
         className={buttonClass}
         title="تثبيت التطبيق على الشاشة الرئيسية"
       >
-        {isInstallable ? (
-          <Download className="w-4 h-4 text-emerald-700 shrink-0" />
-        ) : (
-          <Smartphone className="w-4 h-4 text-emerald-700 shrink-0" />
-        )}
+        <img
+          src="/department-header-icon.png"
+          alt="أيقونة التطبيق"
+          className="w-5 h-5 rounded-md border border-emerald-200 bg-white object-contain shrink-0"
+        />
         <span>ثبّت التطبيق</span>
       </button>
 
@@ -59,7 +59,11 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
           <div className="bg-white w-full max-w-sm rounded-2xl border border-slate-200 p-5 space-y-3 text-right">
             <div className="flex items-center justify-between gap-2">
               <h3 className="text-base font-bold text-[#0F294A] flex items-center gap-2">
-                <Smartphone className="w-4 h-4 text-emerald-700 shrink-0" />
+                <img
+                  src="/department-header-icon.png"
+                  alt="أيقونة التطبيق"
+                  className="w-7 h-7 rounded-lg border border-slate-200 bg-white p-0.5 object-contain shrink-0"
+                />
                 تثبيت التطبيق على الشاشة الرئيسية
               </h3>
               <button
