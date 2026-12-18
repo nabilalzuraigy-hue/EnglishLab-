@@ -12,7 +12,6 @@ interface SpeakDualButtonsProps {
   onSpeedChange?: (mode: SpeechSpeedMode) => void;
   showSpeedToggle?: boolean;
   compact?: boolean;
-  onFallbackToUS?: () => void;
 }
 
 export const SpeakDualButtons: React.FC<SpeakDualButtonsProps> = ({
@@ -21,15 +20,11 @@ export const SpeakDualButtons: React.FC<SpeakDualButtonsProps> = ({
   onSpeedChange,
   showSpeedToggle = false,
   compact = false,
-  onFallbackToUS,
 }) => {
   const rate = speechRateFromMode(speedMode);
 
-  const play = (accent: "en-US" | "en-GB") => {
-    const res = speakEnglish(text, accent, rate);
-    if (res.usedFallbackToUS && onFallbackToUS) {
-      onFallbackToUS();
-    }
+  const play = () => {
+    speakEnglish(text, "en-US", rate);
   };
 
   return (
@@ -38,30 +33,15 @@ export const SpeakDualButtons: React.FC<SpeakDualButtonsProps> = ({
         type="button"
         onClick={(e) => {
           e.stopPropagation();
-          play("en-US");
+          play();
         }}
         className={`${
-          compact ? "min-h-[32px] px-2 py-1 text-[11px]" : "min-h-[36px] px-2.5 py-1.5 text-xs"
-        } rounded-lg border border-slate-200 bg-slate-50 hover:bg-[#0F294A] hover:text-white font-semibold text-[#0F294A] flex items-center gap-1 transition-colors whitespace-nowrap shrink-0`}
-        title="استماع بالنطق الأمريكي (en-US)"
+          compact ? "min-h-[32px] px-2.5 py-1 text-[11px]" : "min-h-[36px] px-3 py-1.5 text-xs"
+        } rounded-lg border border-slate-200 bg-slate-50 hover:bg-[#0F294A] hover:text-white font-semibold text-[#0F294A] flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0`}
+        title="استماع بالصوت الإنجليزي"
       >
         <Volume2 className="w-3.5 h-3.5" />
-        <span className="font-en">US</span>
-      </button>
-
-      <button
-        type="button"
-        onClick={(e) => {
-          e.stopPropagation();
-          play("en-GB");
-        }}
-        className={`${
-          compact ? "min-h-[32px] px-2 py-1 text-[11px]" : "min-h-[36px] px-2.5 py-1.5 text-xs"
-        } rounded-lg border border-slate-200 bg-slate-50 hover:bg-[#0F294A] hover:text-white font-semibold text-[#0F294A] flex items-center gap-1 transition-colors whitespace-nowrap shrink-0`}
-        title="استماع بالنطق البريطاني (en-GB)"
-      >
-        <Volume2 className="w-3.5 h-3.5" />
-        <span className="font-en">UK</span>
+        <span>استمع</span>
       </button>
 
       {showSpeedToggle && onSpeedChange && (
@@ -72,7 +52,7 @@ export const SpeakDualButtons: React.FC<SpeakDualButtonsProps> = ({
             onSpeedChange(speedMode === "normal" ? "slow" : "normal");
           }}
           className={`${
-            compact ? "min-h-[32px] px-2 py-1 text-[11px]" : "min-h-[36px] px-2.5 py-1.5 text-xs"
+            compact ? "min-h-[32px] px-2.5 py-1 text-[11px]" : "min-h-[36px] px-3 py-1.5 text-xs"
           } rounded-lg border border-slate-200 bg-white hover:bg-slate-100 font-semibold text-slate-700 whitespace-nowrap shrink-0`}
           title="تبديل سرعة النطق (بطيئة للتعلم / عادية)"
         >
