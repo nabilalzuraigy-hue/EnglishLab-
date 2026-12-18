@@ -26,10 +26,13 @@ import {
   LessonCompletionRecord,
   LessonPackage,
   ManualArchiveFolder,
+  SrsIntervalDays,
   Subject,
   UserAccount,
   VocabItem,
   VoiceCheckState,
+  WeeklyCanDoCheck,
+  WeeklyGoalOption,
 } from "./types/englishlab";
 import {
   addDaysISO,
@@ -43,6 +46,14 @@ import {
   getWordCollocation,
   UnifiedDictionaryWord,
 } from "./services/contextualLearningService";
+import {
+  advanceSrsSchedule,
+  computeStudentSkillProfile,
+  formatSrsIntervalAr,
+  SRS_SCHEDULE_DAYS,
+  updateProfileWithSignals,
+  WEEKLY_GOAL_OPTIONS,
+} from "./services/learningEngineService";
 import { inspectDeviceVoices, SpeechSpeedMode } from "./services/speechService";
 import {
   FirebaseRuntimeStatus,
@@ -394,7 +405,71 @@ export default function App() {
     }));
   };
 
-  const handleMarkWordSrs = (wordKey: string, days: 1 | 3 | 7) => {
+  const handleSavePhraseToDictionary = (
+    phraseEn: string,
+    phraseAr: string,
+    sourceTitle: string,
+    year?: 1 | 2 | 3 | 4,
+    cefr?: CefrLevel
+  ) => {
+    const cleanEn = phraseEn.trim();
+    if (!cleanEn) return;
+    const normalized = cleanEn.toLowerCase();
+    let existed = false;
+    setState((prev) => {
+      const idx = prev.dictionary.findIndex(
+        (d) => d.word.trim().toLowerCase() === normalized
+      );
+      if (idx >= 0) {
+        existed = prev.dictionary[idx].savedByStudent !== false;
+        const nextDict = [...prev.dictionary];
+        nextDict[idx] = {
+          ...nextDict[idx],
+          entryKind: "phrase",
+          readyPhraseEn: cleanEn,
+          readyPhraseAr: phraseAr || nextDict[idx].arabicMeaning,
+          savedByStudent: true,
+        };
+        return { ...prev, dictionary: nextDict };
+      }
+      return {
+        ...prev,
+        dictionary: [
+          {
+            id: `phrase-${Date.now().toString(36)}`,
+            word: cleanEn,
+            ipa: "",
+            partOfSpeech: "عبارة جاهزة",
+            arabicMeaning: phraseAr || "عبارة جاهزة للحفظ والاستخدام",
+            example: cleanEn,
+            collocationEn: cleanEn,
+            collocationAr: phraseAr,
+            readyPhraseEn: cleanEn,
+            readyPhraseAr: phraseAr,
+            entryKind: "phrase",
+            year: year || currentUser.year,
+            cefr: cefr || currentUser.cefr,
+            sourceLessonTitle: sourceTitle,
+            masteryStatus: "learning",
+            savedByStudent: true,
+            srsIntervalDays: 1,
+            srsStepIndex: 0,
+            nextReviewDate: addDaysISO(1),
+            reviewCount: 0,
+          },
+          ...prev.dictionary,
+        ],
+      };
+    });
+    showToast(
+      existed
+        ? `"${cleanEn}" محفوظة مسبقاً في كلماتي.`
+        : `تم حفظ العبارة "${cleanEn}" في كلماتي للاستخدام والمراجعة.`
+    );
+  };
+
+  const handleMarkWordSrs = (wordKey: string, days: SrsIntervalDays) => {
+    const stepIdx = Math.max(0, SRS_SCHEDULE_DAYS.indexOf(days));
     upsertDictionaryFromUnified(wordKey, (existing, blueprint) => ({
       id: existing?.id || `dict-${Date.now().toString(36)}`,
       word: existing?.word || blueprint!.word,
@@ -404,6 +479,9 @@ export default function App() {
       example: existing?.example || blueprint!.primaryExample,
       collocationEn: existing?.collocationEn || blueprint!.collocationEn,
       collocationAr: existing?.collocationAr || blueprint!.collocationAr,
+      readyPhraseEn: existing?.readyPhraseEn || blueprint?.readyPhraseEn,
+      readyPhraseAr: existing?.readyPhraseAr || blueprint?.readyPhraseAr,
+      entryKind: existing?.entryKind || blueprint?.entryKind,
       year: existing?.year || blueprint!.year,
       cefr: existing?.cefr || blueprint!.cefr,
       sourceLessonTitle:
@@ -411,16 +489,80 @@ export default function App() {
         blueprint!.sources[0]?.lessonTitleAr ||
         "القاموس الشامل",
       sources: existing?.sources?.length ? existing.sources : blueprint!.sources,
-      masteryStatus: existing?.masteryStatus || "learning",
+      masteryStatus:
+        days >= 14 ? "mastered" : existing?.masteryStatus || "learning",
       savedByStudent: true,
       srsIntervalDays: days,
+      srsStepIndex: stepIdx,
       nextReviewDate: addDaysISO(days),
       reviewCount: (existing?.reviewCount || 0) + 1,
       lastPronunciationScore: existing?.lastPronunciationScore,
     }));
-    showToast(
-      `تمت جدولة مراجعة الكلمة بعد ${days === 1 ? "غد" : `${days} أيام`}`
+    showToast(`تمت جدولة المراجعة ${formatSrsIntervalAr(days)}.`);
+  };
+
+  const handleRecallReviewError = (errorId: string, isCorrect: boolean) => {
+    setState((prev) => ({
+      ...prev,
+      errorBank: prev.errorBank.map((e) => {
+        if (e.id !== errorId) return e;
+        const sched = advanceSrsSchedule(e.srsIntervalDays, e.srsStepIndex, isCorrect);
+        const nextFixed = isCorrect ? Math.min(5, (e.fixedCount || 0) + 1) : 0;
+        const graduated = sched.graduated && nextFixed >= 5;
+        return {
+          ...e,
+          fixedCount: nextFixed,
+          srsIntervalDays: sched.nextDays,
+          srsStepIndex: sched.nextStepIndex,
+          mastered: graduated,
+          lastSeenAt: new Date().toISOString().slice(0, 10),
+          nextReviewAt: addDaysISO(sched.nextDays),
+        };
+      }),
+    }));
+  };
+
+  const handleRecallWordReview = (wordKey: string, isCorrect: boolean) => {
+    const normalized = wordKey.trim().toLowerCase();
+    const existing = state.dictionary.find(
+      (d) => d.word.trim().toLowerCase() === normalized
     );
+    const sched = advanceSrsSchedule(
+      existing?.srsIntervalDays,
+      existing?.srsStepIndex,
+      isCorrect
+    );
+    upsertDictionaryFromUnified(wordKey, (cur, blueprint) => ({
+      id: cur?.id || `dict-${Date.now().toString(36)}`,
+      word: cur?.word || blueprint!.word,
+      ipa: cur?.ipa || blueprint!.ipa,
+      partOfSpeech: cur?.partOfSpeech || blueprint!.partOfSpeech,
+      arabicMeaning: cur?.arabicMeaning || blueprint!.arabicMeaning,
+      example: cur?.example || blueprint!.primaryExample,
+      collocationEn: cur?.collocationEn || blueprint!.collocationEn,
+      collocationAr: cur?.collocationAr || blueprint!.collocationAr,
+      readyPhraseEn: cur?.readyPhraseEn || blueprint?.readyPhraseEn,
+      readyPhraseAr: cur?.readyPhraseAr || blueprint?.readyPhraseAr,
+      entryKind: cur?.entryKind || blueprint?.entryKind,
+      year: cur?.year || blueprint!.year,
+      cefr: cur?.cefr || blueprint!.cefr,
+      sourceLessonTitle:
+        cur?.sourceLessonTitle ||
+        blueprint!.sources[0]?.lessonTitleAr ||
+        "القاموس الشامل",
+      sources: cur?.sources?.length ? cur.sources : blueprint!.sources,
+      masteryStatus: !isCorrect
+        ? "learning"
+        : sched.graduated
+        ? "mastered"
+        : "learning",
+      savedByStudent: true,
+      srsIntervalDays: sched.nextDays,
+      srsStepIndex: sched.nextStepIndex,
+      nextReviewDate: addDaysISO(sched.nextDays),
+      reviewCount: (cur?.reviewCount || 0) + 1,
+      lastPronunciationScore: cur?.lastPronunciationScore,
+    }));
   };
 
   const handleRecordWordPronunciation = (
@@ -560,6 +702,17 @@ export default function App() {
       });
 
       const nextErrors = upsertErrorBankItems(prev.errorBank, newErrors);
+      const baseProfile = computeStudentSkillProfile(prev, currentUser.code);
+      const updatedProfile = updateProfileWithSignals(baseProfile, {
+        writing: record.writingScore ?? record.summaryScore,
+        reading: record.readingScore ?? record.quizScore,
+        listening: record.quizScore,
+        speaking: record.dialogueScore,
+        pronunciation: record.pronunciationScore,
+        vocabulary: record.vocabScore ?? record.quizScore,
+        dictation: record.dictationScore ?? Math.max(55, record.summaryScore),
+      });
+
       if (firebaseStatus.configured && firebaseStatus.authUid && isOnline) {
         void syncProgressToFirestore(record, firebaseStatus.authUid).catch(() => {});
         void syncArchiveEntryToFirestore(autoArch, firebaseStatus.authUid).catch(() => {});
@@ -573,6 +726,10 @@ export default function App() {
         cohortStudents: updatedCohort,
         completions: [...prev.completions, record],
         errorBank: nextErrors,
+        studentProfiles: {
+          ...(prev.studentProfiles || {}),
+          [currentUser.code]: updatedProfile,
+        },
         archiveEntries: [autoArch, ...prev.archiveEntries],
         syncQueue: isOnline
           ? prev.syncQueue
@@ -890,38 +1047,67 @@ export default function App() {
               }));
               showToast("تم فتح القصة الجديدة! يمكنك بدء الاستماع والحوار الآن.");
             }}
-            onFixErrorDrill={(errorId, isCorrect) => {
-              setState((prev) => ({
-                ...prev,
-                errorBank: prev.errorBank.map((e) => {
-                  if (e.id !== errorId) return e;
-                  const nextFixed = isCorrect ? Math.min(3, e.fixedCount + 1) : e.fixedCount;
-                  return {
-                    ...e,
-                    fixedCount: nextFixed,
-                    mastered: nextFixed >= 3,
-                    nextReviewAt: addDaysISO(isCorrect ? 3 : 1),
-                  };
-                }),
-              }));
-            }}
+            onFixErrorDrill={handleRecallReviewError}
+            onRecallReviewError={handleRecallReviewError}
+            onRecallWordReview={handleRecallWordReview}
             onSaveWordToReview={handleSaveWordToReview}
+            onSavePhraseToDictionary={(phraseEn, phraseAr, src) =>
+              handleSavePhraseToDictionary(
+                phraseEn,
+                phraseAr,
+                src.sources[0]?.lessonTitleAr || "كلماتي",
+                src.year,
+                src.cefr
+              )
+            }
             onUpdateWordStatus={handleUpdateWordStatus}
             onMarkWordSrs={handleMarkWordSrs}
             onRecordWordPronunciation={handleRecordWordPronunciation}
             onCompleteGrammarDrill={handleCompleteGrammarDrill}
-            onCompletePlacement={(newCefr: CefrLevel, score: number) => {
-              setState((prev) => ({
-                ...prev,
-                accounts: prev.accounts.map((a) =>
-                  a.code === currentUser.code
-                    ? { ...a, cefr: newCefr, placementCompleted: true }
-                    : a
-                ),
-                cohortStudents: prev.cohortStudents.map((s) =>
-                  s.code === currentUser.code ? { ...s, cefr: newCefr } : s
-                ),
-              }));
+            onCompletePlacement={(
+              newCefr: CefrLevel,
+              score: number,
+              domainScores?: {
+                reading: number;
+                listening: number;
+                vocabulary: number;
+                writing: number;
+              },
+              trainingTier?: "support" | "standard" | "challenge"
+            ) => {
+              setState((prev) => {
+                const curProfile = computeStudentSkillProfile(prev, currentUser.code);
+                const nextProfile = domainScores
+                  ? {
+                      ...updateProfileWithSignals(curProfile, {
+                        reading: domainScores.reading,
+                        listening: domainScores.listening,
+                        vocabulary: domainScores.vocabulary,
+                        writing: domainScores.writing,
+                      }),
+                      placementDomainScores: domainScores,
+                      trainingTier: trainingTier || curProfile.trainingTier || "standard",
+                    }
+                  : {
+                      ...curProfile,
+                      trainingTier: trainingTier || curProfile.trainingTier || "standard",
+                    };
+                return {
+                  ...prev,
+                  accounts: prev.accounts.map((a) =>
+                    a.code === currentUser.code
+                      ? { ...a, cefr: newCefr, placementCompleted: true }
+                      : a
+                  ),
+                  cohortStudents: prev.cohortStudents.map((s) =>
+                    s.code === currentUser.code ? { ...s, cefr: newCefr } : s
+                  ),
+                  studentProfiles: {
+                    ...(prev.studentProfiles || {}),
+                    [currentUser.code]: nextProfile,
+                  },
+                };
+              });
               const levelLabel =
                 newCefr === "A1"
                   ? "مبتدئ"
@@ -932,7 +1118,54 @@ export default function App() {
                   : newCefr === "B2"
                   ? "فوق المتوسط"
                   : "متقدم";
-              showToast(`تم تحديد مستواك: ${levelLabel} (${score}%)`);
+              showToast(`تم ضبط مستوى التدريب: ${levelLabel} (${score}%)`);
+            }}
+            onUpdateWeeklyGoal={(goalId: WeeklyGoalOption) => {
+              const meta = WEEKLY_GOAL_OPTIONS.find((g) => g.id === goalId);
+              setState((prev) => {
+                const cur = computeStudentSkillProfile(prev, currentUser.code);
+                return {
+                  ...prev,
+                  studentProfiles: {
+                    ...(prev.studentProfiles || {}),
+                    [currentUser.code]: {
+                      ...cur,
+                      weeklyGoal: {
+                        goalId,
+                        targetCount: meta?.targetCount || 3,
+                        startedAt: new Date().toISOString().slice(0, 10),
+                      },
+                    },
+                  },
+                };
+              });
+              showToast(`تم اعتماد هدفك الأسبوعي: ${meta?.labelAr || ""}`);
+            }}
+            onSubmitWeeklySelfEval={(goalId: WeeklyGoalOption, checks: WeeklyCanDoCheck[]) => {
+              const now = new Date();
+              const weekKey = `${now.getFullYear()}-W${Math.ceil(now.getDate() / 7)}`;
+              setState((prev) => {
+                const cur = computeStudentSkillProfile(prev, currentUser.code);
+                return {
+                  ...prev,
+                  studentProfiles: {
+                    ...(prev.studentProfiles || {}),
+                    [currentUser.code]: {
+                      ...cur,
+                      weeklySelfEvals: [
+                        {
+                          weekKey,
+                          goalId,
+                          canDoChecks: checks,
+                          completedAt: now.toISOString(),
+                        },
+                        ...(cur.weeklySelfEvals || []),
+                      ],
+                    },
+                  },
+                };
+              });
+              showToast("تم حفظ تقييمك الأسبوعي الشخصي.");
             }}
             onSaveWeeklySim={(examScore, speakingScore, notesAr) => {
               setState((prev) => ({
@@ -1130,6 +1363,12 @@ export default function App() {
                 lessons: prev.lessons.map((les) =>
                   les.authorCode === oldCode ? { ...les, authorCode: newCode } : les
                 ),
+                studentProfiles: prev.studentProfiles?.[oldCode]
+                  ? {
+                      ...prev.studentProfiles,
+                      [newCode]: prev.studentProfiles[oldCode],
+                    }
+                  : prev.studentProfiles,
               }));
               showToast(`تم إصدار الكود الجديد ${newCode} وإيقاف ${oldCode} فوراً مع حفظ كامل السجل.`);
               return newCode;
@@ -1488,6 +1727,9 @@ export default function App() {
           unifiedDictionary={unifiedDictionary}
           remediateQuestionIds={activeLesson.remediateIds}
           initialSpeedMode={state.speechSpeed || "normal"}
+          trainingTier={
+            state.studentProfiles?.[currentUser.code]?.trainingTier || "standard"
+          }
           isDownloaded={state.downloadedLessonIds.includes(activeLesson.lesson.id)}
           attemptsUsed={
             state.completions.filter(
@@ -1515,6 +1757,15 @@ export default function App() {
           }}
           onClose={() => setActiveLesson(null)}
           onAddToDictionary={handleAddToDictionary}
+          onSavePhraseToDictionary={(phraseEn, phraseAr, lessonObj) =>
+            handleSavePhraseToDictionary(
+              phraseEn,
+              phraseAr,
+              lessonObj.titleAr,
+              lessonObj.year,
+              lessonObj.cefr
+            )
+          }
           onUpdateWordStatus={handleUpdateWordStatus}
           onMarkWordSrs={handleMarkWordSrs}
           onRecordWordPronunciation={handleRecordWordPronunciation}

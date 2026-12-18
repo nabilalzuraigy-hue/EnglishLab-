@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 import {
   CefrLevel,
+  LessonActivityConfig,
   LessonPackage,
   LessonQuestion,
   Subject,
@@ -23,6 +24,10 @@ import {
   buildLocalFallbackLesson,
   hashString,
 } from "../services/geminiClient";
+import {
+  defaultActivityConfig,
+  hydrateLessonPackage,
+} from "../services/learningEngineService";
 import {
   preprocessPageImage,
 } from "../services/imagePreprocessService";
@@ -135,6 +140,10 @@ export const CourseConverterPanel: React.FC<CourseConverterPanelProps> = ({
     )}:00`;
   });
   const [maxQuizAttempts, setMaxQuizAttempts] = useState<number>(2);
+  const [activityConfig, setActivityConfig] = useState<LessonActivityConfig>(
+    defaultActivityConfig()
+  );
+  const [showGeneratedPreview, setShowGeneratedPreview] = useState(false);
 
   const [converting, setConverting] = useState(false);
   const [statusNotice, setStatusNotice] = useState<string | null>(null);
@@ -329,12 +338,12 @@ export const CourseConverterPanel: React.FC<CourseConverterPanelProps> = ({
         };
       });
 
-    if (mapped.length === 0) return lesson;
+    if (mapped.length === 0) return hydrateLessonPackage(lesson);
     const combined = [...mapped, ...lesson.questions].slice(0, Math.max(10, mapped.length));
-    return {
+    return hydrateLessonPackage({
       ...lesson,
       questions: combined,
-    };
+    });
   };
 
   const handleConvert = async () => {
@@ -352,10 +361,11 @@ export const CourseConverterPanel: React.FC<CourseConverterPanelProps> = ({
 
     const cacheKey = `conv_${selectedSubject.id}_${cefr}_${hashString(rawText.trim())}`;
     if (geminiCache[cacheKey] && detectedQuestions.length === 0) {
-      const cachedLesson = {
+      const cachedLesson = hydrateLessonPackage({
         ...(geminiCache[cacheKey] as LessonPackage),
         maxQuizAttempts,
-      };
+        activityConfig,
+      });
       onConsumeGeminiQuota(cacheKey, cachedLesson, true);
       setDraftLesson(cachedLesson);
       setStatusNotice("تم تجهيز الدرس بنجاح من النسخة المحفوظة مسبقاً.");
@@ -913,7 +923,12 @@ export const CourseConverterPanel: React.FC<CourseConverterPanelProps> = ({
             <div className="flex items-center gap-2">
               <button
                 type="button"
-                onClick={() => onPreviewLesson(draftLesson)}
+                onClick={() =>
+                  onPreviewLesson({
+                    ...draftLesson,
+                    activityConfig,
+                  })
+                }
                 className="min-h-[42px] px-4 py-2 rounded-xl border border-slate-300 bg-white text-xs font-semibold text-[#0F294A] hover:bg-slate-50 flex items-center gap-1.5"
               >
                 <Eye className="w-4 h-4" />
@@ -923,14 +938,15 @@ export const CourseConverterPanel: React.FC<CourseConverterPanelProps> = ({
                 type="button"
                 disabled={publishedDone}
                 onClick={() => {
-                  const finalPublishLesson: LessonPackage = {
+                  const finalPublishLesson = hydrateLessonPackage({
                     ...draftLesson,
                     maxQuizAttempts,
+                    activityConfig,
                     scheduledPublishAt:
                       publishMode === "schedule" && scheduledDateTime
                         ? new Date(scheduledDateTime).toISOString()
                         : undefined,
-                  };
+                  });
                   onPublishLesson(finalPublishLesson);
                   setPublishedDone(true);
                 }}
@@ -1002,6 +1018,108 @@ export const CourseConverterPanel: React.FC<CourseConverterPanelProps> = ({
                 <option value={0}>تدريب مفتوح</option>
               </select>
             </div>
+          </div>
+
+          {/* Doctor Controls for Generated Student Activities Before Publish */}
+          <div className="p-4 rounded-xl border border-emerald-200 bg-emerald-50/40 space-y-3 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="font-bold text-[#0F294A]">
+                ضبط ومراجعة الأنشطة التوليدية (تعمل دون إنترنت):
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowGeneratedPreview((v) => !v)}
+                className="px-3 py-1 rounded-lg border border-emerald-300 bg-white text-emerald-900 font-bold"
+              >
+                {showGeneratedPreview ? "إخفاء المراجعة" : "مراجعة الأنشطة المولّدة"}
+              </button>
+            </div>
+
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+              {[
+                { key: "enableGraduatedWriting" as const, label: "بناء الكتابة المتدرج" },
+                { key: "enableDictation" as const, label: "إملاء مسموع" },
+                { key: "enableInteractiveDialogue" as const, label: "الحوار التفاعلي" },
+                { key: "enableMediation" as const, label: "الوساطة ونقل المعنى" },
+              ].map((item) => (
+                <button
+                  key={item.key}
+                  type="button"
+                  onClick={() =>
+                    setActivityConfig((prev) => ({ ...prev, [item.key]: !prev[item.key] }))
+                  }
+                  className={`p-2.5 rounded-xl border font-bold text-right flex items-center justify-between gap-2 ${
+                    activityConfig[item.key]
+                      ? "bg-white border-emerald-400 text-emerald-900"
+                      : "bg-slate-100 border-slate-200 text-slate-500"
+                  }`}
+                >
+                  <span>{item.label}</span>
+                  <span>{activityConfig[item.key] ? "مفعّل ✓" : "مطفأ"}</span>
+                </button>
+              ))}
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+              <label className="block space-y-1">
+                <span className="font-bold text-slate-700">عدد مراحل الكتابة:</span>
+                <select
+                  value={activityConfig.writingStageCount}
+                  onChange={(e) =>
+                    setActivityConfig((prev) => ({
+                      ...prev,
+                      writingStageCount: Number(e.target.value) as 2 | 4 | 6,
+                    }))
+                  }
+                  className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white font-bold"
+                >
+                  <option value={2}>مرحلان (مركّزة)</option>
+                  <option value={4}>4 مراحل (متوازنة)</option>
+                  <option value={6}>6 مراحل (تدرج كامل)</option>
+                </select>
+              </label>
+              <label className="block space-y-1">
+                <span className="font-bold text-slate-700">عدد تبادلات الحوار:</span>
+                <select
+                  value={activityConfig.dialogueTurnLimit}
+                  onChange={(e) =>
+                    setActivityConfig((prev) => ({
+                      ...prev,
+                      dialogueTurnLimit: Number(e.target.value) as 3 | 4 | 6,
+                    }))
+                  }
+                  className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white font-bold"
+                >
+                  <option value={3}>3 تبادلات سريعة</option>
+                  <option value={4}>4 تبادلات قياسية</option>
+                  <option value={6}>6 تبادلات موسّعة</option>
+                </select>
+              </label>
+            </div>
+
+            {showGeneratedPreview && (() => {
+              const hydrated = hydrateLessonPackage({ ...draftLesson, activityConfig });
+              return (
+                <div className="p-3 rounded-xl bg-white border border-slate-200 space-y-2 text-[11px]">
+                  <div>
+                    <strong className="text-[#0F294A]">عينة الكتابة (المرحلة 1): </strong>
+                    <span className="font-en text-slate-800">
+                      {hydrated.writingPack?.missingWord.sentenceWithBlankEn}
+                    </span>
+                  </div>
+                  <div>
+                    <strong className="text-[#0F294A]">عينة الإملاء المسموع: </strong>
+                    <span className="font-en text-slate-800">
+                      {hydrated.dictationItems?.map((d) => d.expectedEn).join(" · ")}
+                    </span>
+                  </div>
+                  <div>
+                    <strong className="text-[#0F294A]">مهمة الوساطة: </strong>
+                    <span className="text-slate-700">{hydrated.mediationTask?.promptAr}</span>
+                  </div>
+                </div>
+              );
+            })()}
           </div>
 
           {/* Unit Summary Card */}

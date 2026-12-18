@@ -108,6 +108,124 @@ export interface LessonQuestion {
   similarQuestion: SimilarQuestion;
 }
 
+export type SrsIntervalDays = 1 | 3 | 7 | 14 | 30;
+export type SkillKey =
+  | "writing"
+  | "reading"
+  | "listening"
+  | "speaking"
+  | "pronunciation"
+  | "vocabulary"
+  | "dictation";
+export type SkillTrend = "up" | "flat" | "down";
+
+export interface StudentSkillSnapshot {
+  score: number;
+  previousScore: number;
+  trend: SkillTrend;
+  updatedAt: string;
+}
+
+export type WeeklyGoalOption =
+  | "review_errors"
+  | "master_words"
+  | "dialogue_fluency"
+  | "writing_practice";
+
+export interface WeeklyCanDoCheck {
+  id: string;
+  statementAr: string;
+  rating: "yes" | "partly" | "need_more";
+}
+
+export interface WeeklySelfEvalRecord {
+  weekKey: string;
+  goalId: WeeklyGoalOption;
+  canDoChecks: WeeklyCanDoCheck[];
+  completedAt: string;
+}
+
+export interface StudentSkillProfile {
+  skills: Record<SkillKey, StudentSkillSnapshot>;
+  placementDomainScores?: {
+    reading: number;
+    listening: number;
+    vocabulary: number;
+    writing: number;
+  };
+  trainingTier?: "support" | "standard" | "challenge";
+  weeklyGoal?: {
+    goalId: WeeklyGoalOption;
+    targetCount: number;
+    startedAt: string;
+  };
+  weeklySelfEvals?: WeeklySelfEvalRecord[];
+}
+
+export interface LessonActivityConfig {
+  enableGraduatedWriting: boolean;
+  enableDictation: boolean;
+  enableInteractiveDialogue: boolean;
+  enableMediation: boolean;
+  writingStageCount: 2 | 4 | 6;
+  dialogueTurnLimit: 3 | 4 | 6;
+}
+
+export interface GraduatedWritingPack {
+  missingWord: {
+    sentenceWithBlankEn: string;
+    fullSentenceEn: string;
+    targetWord: string;
+    hintAr: string;
+  };
+  wordOrder: {
+    words: string[];
+    correctSentenceEn: string;
+    hintAr: string;
+  };
+  sentenceOrder: {
+    sentences: string[];
+    correctParagraphEn: string;
+    hintAr: string;
+  };
+  guidedSentence: {
+    targetWord: string;
+    starterEn: string;
+    modelSentenceEn: string;
+    hintAr: string;
+  };
+  guidedParagraph: {
+    keywords: string[];
+    starters: string[];
+    modelParagraphEn: string;
+    hintAr: string;
+  };
+  freeWriting: {
+    promptAr: string;
+    promptEn: string;
+    modelEn: string;
+    keywords: string[];
+    isStoryEnding?: boolean;
+  };
+}
+
+export interface DictationItem {
+  id: string;
+  promptAr: string;
+  expectedEn: string;
+  kind: "word" | "sentence";
+}
+
+export interface MediationTask {
+  taskType: "summary_2_sentences" | "explain_classmate" | "transfer_ar_en" | "story_retell";
+  promptAr: string;
+  promptEn: string;
+  sourceTextEn?: string;
+  sourceTextAr?: string;
+  modelAnswer: string;
+  keywords: string[];
+}
+
 export interface LessonPackage {
   id: string;
   kind: "curriculum" | "story";
@@ -159,6 +277,10 @@ export interface LessonPackage {
   scheduledPublishAt?: string;
   maxQuizAttempts?: number;
   storyGraded?: boolean;
+  activityConfig?: LessonActivityConfig;
+  writingPack?: GraduatedWritingPack;
+  dictationItems?: DictationItem[];
+  mediationTask?: MediationTask;
 }
 
 export interface ErrorBankItem {
@@ -172,10 +294,12 @@ export interface ErrorBankItem {
   lessonId: string;
   lessonTitleAr: string;
   occurrences: number;
-  fixedCount: number; // reaches 3 => mastered
+  fixedCount: number; // advances on spaced schedule
   mastered: boolean;
   lastSeenAt: string;
   nextReviewAt: string;
+  srsIntervalDays?: SrsIntervalDays;
+  srsStepIndex?: number; // 0..4 => 1, 3, 7, 14, 30 days
   drillQuestion: SimilarQuestion;
 }
 
@@ -200,6 +324,9 @@ export interface DictionaryEntry {
   example: string;
   collocationEn?: string;
   collocationAr?: string;
+  readyPhraseEn?: string;
+  readyPhraseAr?: string;
+  entryKind?: "word" | "phrase";
   sourceLessonTitle: string;
   year?: 1 | 2 | 3 | 4;
   cefr?: CefrLevel;
@@ -207,7 +334,8 @@ export interface DictionaryEntry {
   masteryStatus?: DictionaryMasteryStatus;
   savedByStudent?: boolean;
   lastPronunciationScore?: number;
-  srsIntervalDays: 1 | 3 | 7;
+  srsIntervalDays: SrsIntervalDays;
+  srsStepIndex?: number;
   nextReviewDate: string;
   reviewCount: number;
 }
@@ -246,6 +374,13 @@ export interface LessonCompletionRecord {
   pronunciationScore: number;
   dialogueScore: number;
   summaryScore: number;
+  writingScore?: number;
+  dictationScore?: number;
+  mediationScore?: number;
+  readingScore?: number;
+  vocabScore?: number;
+  dialogueFirstSeconds?: number;
+  dialogueBestSeconds?: number;
   overallScore: number;
   mastered: boolean; // >= 80%
   weakQuestionIds: string[];
@@ -253,7 +388,7 @@ export interface LessonCompletionRecord {
   lastTranscript: string;
   completedAt: string;
   synced: boolean;
-  srsNextDays: 1 | 3 | 7;
+  srsNextDays: SrsIntervalDays;
   srsNextDate: string;
   attemptNumber?: number;
   isPractice?: boolean;
@@ -412,4 +547,5 @@ export interface EnglishLabState {
   lastBackupAt?: string;
   academicYearLabel?: string;
   lastRecording?: LastRecordingSnapshot;
+  studentProfiles?: Record<string, StudentSkillProfile>;
 }

@@ -40,7 +40,9 @@ export function loadState(): EnglishLabState {
     if (Array.isArray(parsed.errorBank)) {
       parsed.errorBank = parsed.errorBank.map((e) => ({
         ...e,
-        mastered: (e.fixedCount || 0) >= 3,
+        srsIntervalDays: e.srsIntervalDays || 1,
+        srsStepIndex: e.srsStepIndex ?? (e.fixedCount ? Math.min(4, e.fixedCount) : 0),
+        mastered: (e.fixedCount || 0) >= 5 || e.mastered === true,
       }));
     }
     const hasYearGradedStories =
@@ -181,7 +183,9 @@ export function upsertErrorBankItems(
         ...next[idx],
         occurrences: next[idx].occurrences + 1,
         mastered: false,
-        fixedCount: Math.max(0, next[idx].fixedCount - 1),
+        fixedCount: 0,
+        srsIntervalDays: 1,
+        srsStepIndex: 0,
         lastSeenAt: today,
         nextReviewAt: today,
       };
@@ -192,6 +196,8 @@ export function upsertErrorBankItems(
         occurrences: 1,
         fixedCount: 0,
         mastered: false,
+        srsIntervalDays: 1,
+        srsStepIndex: 0,
         lastSeenAt: today,
         nextReviewAt: today,
       });

@@ -7,6 +7,7 @@ import {
   GrammarMasteryStatus,
   GrammarPracticeQuestion,
   LessonPackage,
+  SrsIntervalDays,
   WordSourceRef,
 } from "../types/englishlab";
 
@@ -20,6 +21,9 @@ export interface UnifiedDictionaryWord {
   primaryExample: string;
   collocationEn: string;
   collocationAr: string;
+  readyPhraseEn?: string;
+  readyPhraseAr?: string;
+  entryKind?: "word" | "phrase";
   year: 1 | 2 | 3 | 4;
   cefr: CefrLevel;
   sources: WordSourceRef[];
@@ -27,7 +31,8 @@ export interface UnifiedDictionaryWord {
   masteryStatus: DictionaryMasteryStatus;
   hasError: boolean;
   errorCount: number;
-  srsIntervalDays: 1 | 3 | 7;
+  srsIntervalDays: SrsIntervalDays;
+  srsStepIndex?: number;
   nextReviewDate: string;
   reviewCount: number;
   lastPronunciationScore?: number;
@@ -811,6 +816,18 @@ export function buildComprehensiveDictionary(
           ? "learning"
           : "new";
 
+        const matchedPhrase = lesson.readyPhrases.find((rp) =>
+          rp.en.toLowerCase().includes(key)
+        );
+        const readyPhraseEn =
+          saved?.readyPhraseEn ||
+          matchedPhrase?.en ||
+          `We practice using "${coll.en}" clearly in class.`;
+        const readyPhraseAr =
+          saved?.readyPhraseAr ||
+          matchedPhrase?.ar ||
+          `نستخدم التعبير (${coll.ar}) بوضوح في الدرس.`;
+
         map.set(key, {
           key,
           id: saved?.id || `dict-auto-${key}`,
@@ -821,6 +838,9 @@ export function buildComprehensiveDictionary(
           primaryExample: v.example || saved?.example || "",
           collocationEn: saved?.collocationEn || coll.en,
           collocationAr: saved?.collocationAr || coll.ar,
+          readyPhraseEn,
+          readyPhraseAr,
+          entryKind: saved?.entryKind || "word",
           year: lesson.year,
           cefr: lesson.cefr,
           sources: [sourceRef],
@@ -829,6 +849,7 @@ export function buildComprehensiveDictionary(
           hasError: hasSpecificErr || (relatedErrors.length > 0 && wordSpecificErrors.length > 0),
           errorCount: wordSpecificErrors.length,
           srsIntervalDays: saved?.srsIntervalDays || 1,
+          srsStepIndex: saved?.srsStepIndex ?? 0,
           nextReviewDate: saved?.nextReviewDate || new Date().toISOString().slice(0, 10),
           reviewCount: saved?.reviewCount || 0,
           lastPronunciationScore: saved?.lastPronunciationScore,
@@ -837,7 +858,7 @@ export function buildComprehensiveDictionary(
     }
   }
 
-  // 2. Include any manually saved dictionary words that weren't in current lessons
+  // 2. Include any manually saved dictionary words or ready phrases that weren't in lesson vocab
   for (const [key, saved] of savedMap.entries()) {
     if (!map.has(key)) {
       const coll =
@@ -849,18 +870,21 @@ export function buildComprehensiveDictionary(
         id: saved.id,
         word: saved.word,
         ipa: saved.ipa,
-        partOfSpeech: saved.partOfSpeech || "word",
+        partOfSpeech: saved.partOfSpeech || (saved.entryKind === "phrase" ? "phrase" : "word"),
         arabicMeaning: saved.arabicMeaning,
         primaryExample: saved.example,
         collocationEn: coll.en,
         collocationAr: coll.ar,
+        readyPhraseEn: saved.readyPhraseEn || saved.word,
+        readyPhraseAr: saved.readyPhraseAr || saved.arabicMeaning,
+        entryKind: saved.entryKind || "word",
         year: saved.year || 1,
         cefr: saved.cefr || "A2",
         sources: saved.sources || [
           {
             lessonId: "saved",
-            lessonTitleAr: saved.sourceLessonTitle || "قاموسي الشخصي",
-            subjectNameAr: "كلماتي المحفوظة",
+            lessonTitleAr: saved.sourceLessonTitle || "كلماتي المحفوظة",
+            subjectNameAr: saved.entryKind === "phrase" ? "عبارة جاهزة محفوظة" : "كلماتي المحفوظة",
             year: saved.year || 1,
             cefr: saved.cefr || "A2",
             kind: "curriculum",
@@ -877,6 +901,7 @@ export function buildComprehensiveDictionary(
         ),
         errorCount: 0,
         srsIntervalDays: saved.srsIntervalDays,
+        srsStepIndex: saved.srsStepIndex ?? 0,
         nextReviewDate: saved.nextReviewDate,
         reviewCount: saved.reviewCount,
         lastPronunciationScore: saved.lastPronunciationScore,

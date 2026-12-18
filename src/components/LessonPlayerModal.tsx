@@ -2,18 +2,23 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertCircle,
   ArrowRight,
+  BookmarkPlus,
   BookOpen,
   CheckCircle2,
+  Clock,
   Download,
   Eye,
   EyeOff,
+  Headphones,
   HelpCircle,
   LockOpen,
   MessageSquare,
   Mic,
   MicOff,
   Pause,
+  PenTool,
   Play,
+  RefreshCw,
   RotateCcw,
   Send,
   Sparkles,
@@ -29,6 +34,7 @@ import {
   LessonCompletionRecord,
   LessonPackage,
   LessonQuestion,
+  SrsIntervalDays,
   UserAccount,
   VocabItem,
 } from "../types/englishlab";
@@ -52,6 +58,14 @@ import {
   getWordCollocation,
   UnifiedDictionaryWord,
 } from "../services/contextualLearningService";
+import {
+  diagnosePhonemeAndStress,
+  evaluateWritingWithCategories,
+  formatSrsIntervalAr,
+  hydrateLessonPackage,
+  SRS_SCHEDULE_DAYS,
+  WritingEvaluationResult,
+} from "../services/learningEngineService";
 import { UnifiedWordCard } from "./UnifiedWordCard";
 import { ContextualGrammarBlock } from "./ContextualGrammarBlock";
 import { SpeakDualButtons } from "./SpeakDualButtons";
@@ -67,13 +81,19 @@ interface LessonPlayerModalProps {
   unifiedDictionary: UnifiedDictionaryWord[];
   remediateQuestionIds?: string[];
   initialSpeedMode?: SpeechSpeedMode;
+  trainingTier?: "support" | "standard" | "challenge";
   isDownloaded?: boolean;
   attemptsUsed?: number;
   onToggleDownload?: (lessonId: string) => void;
   onClose: () => void;
   onAddToDictionary: (vocab: VocabItem, lesson: LessonPackage, silent?: boolean) => void;
+  onSavePhraseToDictionary?: (
+    phraseEn: string,
+    phraseAr: string,
+    lesson: LessonPackage
+  ) => void;
   onUpdateWordStatus: (wordKey: string, status: DictionaryMasteryStatus) => void;
-  onMarkWordSrs: (wordKey: string, days: 1 | 3 | 7) => void;
+  onMarkWordSrs: (wordKey: string, days: SrsIntervalDays) => void;
   onRecordWordPronunciation: (
     wordKey: string,
     score: number,
@@ -94,6 +114,7 @@ interface LessonPlayerModalProps {
 }
 
 type PlayerStep = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9;
+type DialogueLevelMode = "choice" | "complete" | "free";
 
 const STEP_LABELS: Record<PlayerStep, string> = {
   1: "الاستماع بدون نص",
@@ -101,9 +122,9 @@ const STEP_LABELS: Record<PlayerStep, string> = {
   3: "القاعدة والعبارات",
   4: "الأسئلة التفاعلية",
   5: "الترديد والنطق",
-  6: "تلخيص سطرين",
-  7: "حوار من النص",
-  8: "حوار حر سقراطي",
+  6: "الكتابة والإملاء",
+  7: "الحوار التفاعلي",
+  8: "الوساطة ونقل المعنى",
   9: "النتيجة والإتقان",
 };
 
@@ -114,6 +135,29 @@ const LEVEL_ARABIC: Record<string, string> = {
   B2: "فوق المتوسط",
   C1: "متقدم",
 };
+
+const HELP_PHRASES = [
+  {
+    tag: "طلب توضيح",
+    en: "Could you explain that part in simpler words, please?",
+    ar: "هل يمكنك توضيح هذا الجزء بكلمات أبسط من فضلك؟",
+  },
+  {
+    tag: "سؤال وجواب",
+    en: "What happened right after that moment?",
+    ar: "ماذا حدث مباشرة بعد تلك اللحظة؟",
+  },
+  {
+    tag: "موافقة",
+    en: "I agree with your point, and I would also add...",
+    ar: "أتفق مع نقطتك، وأود أن أضيف أيضاً...",
+  },
+  {
+    tag: "اختلاف مهذّب",
+    en: "I understand that view, however I think another option is better.",
+    ar: "أتفهم هذا الرأي، ولكن أرى أن خياراً آخر أفضل.",
+  },
+];
 
 export const LessonPlayerModal: React.FC<LessonPlayerModalProps> = ({
   lesson,
@@ -126,11 +170,13 @@ export const LessonPlayerModal: React.FC<LessonPlayerModalProps> = ({
   unifiedDictionary,
   remediateQuestionIds,
   initialSpeedMode = "normal",
+  trainingTier = "standard",
   isDownloaded = false,
   attemptsUsed = 0,
   onToggleDownload,
   onClose,
   onAddToDictionary,
+  onSavePhraseToDictionary,
   onUpdateWordStatus,
   onMarkWordSrs,
   onRecordWordPronunciation,
@@ -139,6 +185,33 @@ export const LessonPlayerModal: React.FC<LessonPlayerModalProps> = ({
   onConsumeGeminiQuota,
   onCompleteLesson,
 }) => {
+  const activeLesson = useMemo(() => hydrateLessonPackage(lesson), [lesson]);
+  const actCfg = activeLesson.activityConfig!;
+  const writingPack = activeLesson.writingPack!;
+  const dictationItems = activeLesson.dictationItems!;
+  const mediationTask = activeLesson.mediationTask!;
+
+  const visibleSteps: PlayerStep[] = useMemo(() => {
+    const steps: PlayerStep[] = [1, 2, 3, 4, 5];
+    if (actCfg.enableGraduatedWriting || actCfg.enableDictation) steps.push(6);
+    if (actCfg.enableInteractiveDialogue) steps.push(7);
+    if (actCfg.enableMediation) steps.push(8);
+    steps.push(9);
+    return steps;
+  }, [actCfg]);
+
+  const getNextStep = (current: PlayerStep): PlayerStep => {
+    const idx = visibleSteps.indexOf(current);
+    if (idx === -1 || idx + 1 >= visibleSteps.length) return 9;
+    return visibleSteps[idx + 1];
+  };
+
+  const getPrevStep = (current: PlayerStep): PlayerStep => {
+    const idx = visibleSteps.indexOf(current);
+    if (idx <= 0) return 1;
+    return visibleSteps[idx - 1];
+  };
+
   const isRemediationOnly = Boolean(remediateQuestionIds && remediateQuestionIds.length > 0);
   const [step, setStep] = useState<PlayerStep>(isRemediationOnly ? 4 : 1);
   const [accent, setAccent] = useState<AccentType>(user.accent);
@@ -159,10 +232,11 @@ export const LessonPlayerModal: React.FC<LessonPlayerModalProps> = ({
   const [listenSeconds, setListenSeconds] = useState(0);
   const [listenActive, setListenActive] = useState(false);
 
-  // Step 2 vocab inspector
+  // Step 2 vocab inspector & saved ready phrases tracker
   const [selectedVocab, setSelectedVocab] = useState<VocabItem | null>(
     lesson.vocabulary[0] || null
   );
+  const [savedPhrasesLocal, setSavedPhrasesLocal] = useState<string[]>([]);
 
   // Step 4 Questions
   const activeQuestions: LessonQuestion[] = useMemo(() => {
@@ -190,43 +264,96 @@ export const LessonPlayerModal: React.FC<LessonPlayerModalProps> = ({
     >[]
   >([]);
 
-  // Step 5 Shadowing
+  // Step 5 Shadowing + Phoneme Diagnosis
   const [shadowIndex, setShadowIndex] = useState(0);
   const [isRecordingShadow, setIsRecordingShadow] = useState(false);
   const [shadowManualText, setShadowManualText] = useState("");
-  const [shadowScores, setShadowScores] = useState<Record<number, { score: number; text: string; missed: string[] }>>({});
+  const [shadowScores, setShadowScores] = useState<
+    Record<number, { score: number; text: string; missed: string[] }>
+  >({});
   const recognizerRef = useRef<{ start: () => void; stop: () => void } | null>(null);
 
-  // Step 6 Summary
-  const [summaryText, setSummaryText] = useState("");
-  const [summaryGrading, setSummaryGrading] = useState(false);
-  const [summaryResult, setSummaryResult] = useState<{
-    score: number;
-    strengthsAr: string;
-    improvementsAr: string;
-    socraticHintAr: string;
-    correctedExampleEn: string;
-    source: string;
-  } | null>(null);
+  // Step 6 Graduated Writing + Audio Dictation + Self-Correction Rewrite Loop
+  const enabledWritingStages = useMemo<number[]>(() => {
+    if (actCfg.writingStageCount === 2) return [1, 6];
+    if (actCfg.writingStageCount === 4) return [1, 2, 4, 6];
+    return [1, 2, 3, 4, 5, 6];
+  }, [actCfg.writingStageCount]);
 
-  // Step 7 Guided Dialogue
+  const [step6Tab, setStep6Tab] = useState<"writing" | "dictation">(
+    actCfg.enableGraduatedWriting ? "writing" : "dictation"
+  );
+  const [writingStageIdx, setWritingStageIdx] = useState(0);
+  const currentWritingStage = enabledWritingStages[writingStageIdx] || 1;
+
+  // Inputs per stage
+  const [wMissingInput, setWMissingInput] = useState("");
+  const [wWordOrderPicked, setWWordOrderPicked] = useState<string[]>([]);
+  const [wSentOrderPicked, setWSentOrderPicked] = useState<string[]>([]);
+  const [wGuidedSentInput, setWGuidedSentInput] = useState("");
+  const [wGuidedParaInput, setWGuidedParaInput] = useState("");
+  const [wFreeInput, setWFreeInput] = useState("");
+
+  // Self-correction & rewrite state per stage
+  const [writingStageEval, setWritingStageEval] = useState<
+    Record<number, WritingEvaluationResult>
+  >({});
+  const [writingSelfAttempts, setWritingSelfAttempts] = useState<Record<number, number>>({});
+  const [writingRevealed, setWritingRevealed] = useState<Record<number, boolean>>({});
+  const [writingRewriteInputs, setWritingRewriteInputs] = useState<Record<number, string>>({});
+  const [writingRewrittenDone, setWritingRewrittenDone] = useState<Record<number, boolean>>({});
+
+  // Audio Dictation state
+  const [dicIndex, setDicIndex] = useState(0);
+  const [dicInput, setDicInput] = useState("");
+  const [dicEvalMap, setDicEvalMap] = useState<Record<number, WritingEvaluationResult>>({});
+  const [dicAttempts, setDicAttempts] = useState<Record<number, number>>({});
+  const [dicRevealed, setDicRevealed] = useState<Record<number, boolean>>({});
+  const [dicRewriteInput, setDicRewriteInput] = useState("");
+  const [dicRewrittenDone, setDicRewrittenDone] = useState<Record<number, boolean>>({});
+
+  // Step 7 Interactive Dialogue + Speed-Fluency Replay
+  const dialogueTurns = useMemo(
+    () => activeLesson.dialogue.slice(0, actCfg.dialogueTurnLimit),
+    [activeLesson.dialogue, actCfg.dialogueTurnLimit]
+  );
   const [userRole, setUserRole] = useState<"A" | "B">("B");
   const [hideMyLines, setHideMyLines] = useState(false);
+  const [dialogueMode, setDialogueMode] = useState<DialogueLevelMode>(
+    trainingTier === "support" ? "choice" : trainingTier === "challenge" ? "free" : "complete"
+  );
+  const [showHelpPhrases, setShowHelpPhrases] = useState(false);
   const [dialogueTurnIdx, setDialogueTurnIdx] = useState(0);
   const [dialogueInput, setDialogueInput] = useState("");
   const [isRecordingDialogue, setIsRecordingDialogue] = useState(false);
   const [turnScores, setTurnScores] = useState<Record<number, number>>({});
   const [turnFeedback, setTurnFeedback] = useState<
-    Record<number, { text: string; score: number; missed: string[] }>
+    Record<number, { text: string; score: number; missed: string[]; gentleTip?: string }>
   >({});
+  const [dialogueElapsedSec, setDialogueElapsedSec] = useState(0);
+  const [dialogueFirstSeconds, setDialogueFirstSeconds] = useState<number | null>(null);
+  const [dialogueBestSeconds, setDialogueBestSeconds] = useState<number | null>(null);
+  const [dialogueRun1Avg, setDialogueRun1Avg] = useState<number | null>(null);
+  const [isSpeedReplayMode, setIsSpeedReplayMode] = useState(false);
+  const [dialogueCompletedRun, setDialogueCompletedRun] = useState(false);
+  const [storyPredictText, setStoryPredictText] = useState("");
+  const [storyPredictChecked, setStoryPredictChecked] = useState<string | null>(null);
 
-  // Step 8 Socratic Free Chat (max 5 turns, max 3 min)
+  // Step 8 Mediation + Optional Quick Socratic Follow-up
+  const [mediationInput, setMediationInput] = useState("");
+  const [mediationEval, setMediationEval] = useState<WritingEvaluationResult | null>(null);
+  const [mediationAttempts, setMediationAttempts] = useState(0);
+  const [mediationRevealed, setMediationRevealed] = useState(false);
+  const [mediationRewrite, setMediationRewrite] = useState("");
+  const [mediationRewriteDone, setMediationRewriteDone] = useState(false);
+
+  const [showFreeChat, setShowFreeChat] = useState(false);
   const [chatHistory, setChatHistory] = useState<
     Array<{ sender: "ai" | "student"; text: string; hintAr?: string; feedbackAr?: string }>
   >([
     {
       sender: "ai",
-      text: `Hello ${user.nameEn.split(" ")[0]}! Let's chat for a moment about "${lesson.titleEn}". What is one important idea you remember from this lesson?`,
+      text: `Hello ${user.nameEn.split(" ")[0]}! In one short sentence, what was most useful in "${lesson.titleEn}"?`,
       hintAr: "أجب بجملة إنجليزية قصيرة من فهمك، ولا تقلق من الأخطاء.",
     },
   ]);
@@ -235,8 +362,8 @@ export const LessonPlayerModal: React.FC<LessonPlayerModalProps> = ({
   const [isRecordingChat, setIsRecordingChat] = useState(false);
   const [chatSecondsLeft, setChatSecondsLeft] = useState(180);
 
-  // Step 9 SRS selection & save status
-  const [srsDays, setSrsDays] = useState<1 | 3 | 7>(3);
+  // Step 9 Spaced Review Selection (1/3/7/14/30)
+  const [srsDays, setSrsDays] = useState<SrsIntervalDays>(3);
   const [savedCompletion, setSavedCompletion] = useState(false);
 
   useEffect(() => {
@@ -246,12 +373,18 @@ export const LessonPlayerModal: React.FC<LessonPlayerModalProps> = ({
   }, [listenActive]);
 
   useEffect(() => {
-    if (step !== 8) return;
+    if (step !== 7 || dialogueCompletedRun) return;
+    const t = setInterval(() => setDialogueElapsedSec((s) => s + 1), 1000);
+    return () => clearInterval(t);
+  }, [step, dialogueCompletedRun]);
+
+  useEffect(() => {
+    if (step !== 8 || !showFreeChat) return;
     const t = setInterval(() => {
       setChatSecondsLeft((s) => (s > 0 ? s - 1 : 0));
     }, 1000);
     return () => clearInterval(t);
-  }, [step]);
+  }, [step, showFreeChat]);
 
   useEffect(() => {
     return () => {
@@ -261,7 +394,8 @@ export const LessonPlayerModal: React.FC<LessonPlayerModalProps> = ({
   }, []);
 
   const currentQuestion = activeQuestions[qIndex];
-  const shadowSentences = lesson.listeningSentences.length > 0 ? lesson.listeningSentences : [lesson.listeningPassage];
+  const shadowSentences =
+    lesson.listeningSentences.length > 0 ? lesson.listeningSentences : [lesson.listeningPassage];
 
   const handleSpeak = (text: string, forcedAccent?: AccentType) => {
     const targetAccent = forcedAccent || accent;
@@ -269,7 +403,7 @@ export const LessonPlayerModal: React.FC<LessonPlayerModalProps> = ({
     const res = speakEnglish(text, targetAccent, speechRate, () => setIsSpeaking(false));
     if (res.usedFallbackToUS) {
       setSpeechNoticeAr(
-        "الصوت البريطاني (en-GB) غير متوفر على جهازك — تم التشغيل بالصوت الأمريكي مؤقتاً."
+        "الصوت البريطاني غير متوفر على جهازك — تم التشغيل بالصوت الأمريكي مؤقتاً."
       );
     }
   };
@@ -297,6 +431,8 @@ export const LessonPlayerModal: React.FC<LessonPlayerModalProps> = ({
       primaryExample: selectedVocab.example,
       collocationEn: selectedVocab.collocationEn || coll.en,
       collocationAr: selectedVocab.collocationAr || coll.ar,
+      readyPhraseEn: `We practice using "${coll.en}" clearly in class.`,
+      readyPhraseAr: `نستخدم التعبير (${coll.ar}) بوضوح في الدرس.`,
       year: lesson.year,
       cefr: lesson.cefr,
       sources: [
@@ -322,7 +458,6 @@ export const LessonPlayerModal: React.FC<LessonPlayerModalProps> = ({
     };
   }, [selectedVocab, unifiedDictionary, lesson, subjectNameAr, dictionary]);
 
-  // Highlight vocabulary words in passage
   const passageTokens = useMemo(() => {
     const vocabMap = new Map<string, VocabItem>();
     for (const v of lesson.vocabulary) {
@@ -334,6 +469,22 @@ export const LessonPlayerModal: React.FC<LessonPlayerModalProps> = ({
       return { key: i, raw: tok, vocab: matched };
     });
   }, [lesson.listeningPassage, lesson.vocabulary]);
+
+  const isPhraseSavedInDict = (phraseEn: string) => {
+    const clean = phraseEn.toLowerCase().trim();
+    return (
+      savedPhrasesLocal.includes(clean) ||
+      dictionary.some((d) => d.word.toLowerCase().trim() === clean && d.savedByStudent !== false)
+    );
+  };
+
+  const handleSavePhrase = (phraseEn: string, phraseAr: string) => {
+    const clean = phraseEn.toLowerCase().trim();
+    if (!savedPhrasesLocal.includes(clean)) {
+      setSavedPhrasesLocal((prev) => [...prev, clean]);
+    }
+    onSavePhraseToDictionary?.(phraseEn, phraseAr, lesson);
+  };
 
   const handleCheckQuestion = () => {
     if (!currentQuestion) return;
@@ -364,6 +515,8 @@ export const LessonPlayerModal: React.FC<LessonPlayerModalProps> = ({
           explanationAr: currentQuestion.explanationAr,
           lessonId: lesson.id,
           lessonTitleAr: lesson.titleAr,
+          srsIntervalDays: 1,
+          srsStepIndex: 0,
           drillQuestion: currentQuestion.similarQuestion,
         },
       ]);
@@ -444,66 +597,189 @@ export const LessonPlayerModal: React.FC<LessonPlayerModalProps> = ({
     recordLatestOnly(clean, res.score, res.missedWords);
   };
 
-  const handleGradeSummary = async () => {
-    if (!summaryText.trim()) return;
-    setSummaryGrading(true);
+  // Graduated Writing Evaluator for Stage 1..6
+  const handleEvaluateWritingStage = (stageNum: number) => {
+    let raw = "";
+    let config: Parameters<typeof evaluateWritingWithCategories>[1] = { minWords: 1 };
 
-    const cacheKey = `sum_${lesson.id}_${hashString(summaryText.trim().toLowerCase())}`;
-    if (geminiCache[cacheKey]) {
-      const cached = geminiCache[cacheKey] as {
-        score: number;
-        strengthsAr: string;
-        improvementsAr: string;
-        socraticHintAr: string;
-        correctedExampleEn: string;
+    if (stageNum === 1) {
+      raw = wMissingInput;
+      config = {
+        expectedEn: writingPack.missingWord.targetWord,
+        keywords: [writingPack.missingWord.targetWord],
+        minWords: 1,
       };
-      onConsumeGeminiQuota(cacheKey, cached, true);
-      setSummaryResult({ ...cached, source: "cache" });
-      setSummaryGrading(false);
-      return;
+    } else if (stageNum === 2) {
+      raw = wWordOrderPicked.join(" ");
+      config = {
+        expectedEn: writingPack.wordOrder.correctSentenceEn,
+        minWords: 3,
+      };
+    } else if (stageNum === 3) {
+      raw = wSentOrderPicked.join(" ");
+      config = {
+        expectedEn: writingPack.sentenceOrder.correctParagraphEn,
+        minWords: 6,
+      };
+    } else if (stageNum === 4) {
+      raw = wGuidedSentInput;
+      config = {
+        keywords: [writingPack.guidedSentence.targetWord],
+        minWords: 4,
+      };
+    } else if (stageNum === 5) {
+      raw = wGuidedParaInput;
+      config = {
+        keywords: writingPack.guidedParagraph.keywords,
+        minWords: 10,
+      };
+    } else {
+      raw = wFreeInput;
+      config = {
+        keywords: writingPack.freeWriting.keywords,
+        minWords: 10,
+      };
     }
 
-    if (isOnline && geminiRemaining > 0) {
-      try {
-        const resp = await fetch("/api/gemini/grade-summary", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            passage: lesson.listeningPassage,
-            studentSummary: summaryText,
-            cefrLevel: user.cefr,
-          }),
-        });
-        if (resp.ok) {
-          const data = await resp.json();
-          onConsumeGeminiQuota(cacheKey, data, false);
-          setSummaryResult({ ...data, source: "gemini" });
-          setSummaryGrading(false);
-          return;
-        }
-      } catch {
-        // fallback below
-      }
+    const res = evaluateWritingWithCategories(raw, config);
+    setWritingStageEval((prev) => ({ ...prev, [stageNum]: res }));
+    setWritingSelfAttempts((prev) => ({ ...prev, [stageNum]: (prev[stageNum] || 0) + 1 }));
+    if (res.passed && !writingRewriteInputs[stageNum]) {
+      setWritingRewriteInputs((prev) => ({ ...prev, [stageNum]: raw }));
     }
-
-    const local = gradeSummaryLocally(summaryText);
-    setSummaryResult(local);
-    setSummaryGrading(false);
   };
 
+  const getModelForWritingStage = (stageNum: number): string => {
+    if (stageNum === 1) return writingPack.missingWord.fullSentenceEn;
+    if (stageNum === 2) return writingPack.wordOrder.correctSentenceEn;
+    if (stageNum === 3) return writingPack.sentenceOrder.correctParagraphEn;
+    if (stageNum === 4) return writingPack.guidedSentence.modelSentenceEn;
+    if (stageNum === 5) return writingPack.guidedParagraph.modelParagraphEn;
+    return writingPack.freeWriting.modelEn;
+  };
+
+  const handleConfirmWritingRewrite = (stageNum: number) => {
+    const rw = (writingRewriteInputs[stageNum] || "").trim();
+    if (rw.length < 2) return;
+    setWritingRewrittenDone((prev) => ({ ...prev, [stageNum]: true }));
+  };
+
+  // Audio Dictation Evaluator
+  const currentDicItem = dictationItems[dicIndex];
+  const handleEvaluateDictation = () => {
+    if (!currentDicItem) return;
+    const res = evaluateWritingWithCategories(dicInput, {
+      expectedEn: currentDicItem.expectedEn,
+      keywords: [currentDicItem.expectedEn],
+      minWords: currentDicItem.kind === "word" ? 1 : 3,
+    });
+    setDicEvalMap((prev) => ({ ...prev, [dicIndex]: res }));
+    setDicAttempts((prev) => ({ ...prev, [dicIndex]: (prev[dicIndex] || 0) + 1 }));
+    if (res.passed) {
+      setDicRewriteInput(dicInput.trim());
+    }
+  };
+
+  const handleConfirmDictationRewrite = () => {
+    if (!dicRewriteInput.trim()) return;
+    setDicRewrittenDone((prev) => ({ ...prev, [dicIndex]: true }));
+  };
+
+  // Dialogue Helpers: Level-adapted options & gentle feedback
+  const dialogueChoiceOptions = useMemo(() => {
+    const turn = dialogueTurns[dialogueTurnIdx];
+    if (!turn) return [];
+    const alt1 =
+      dialogueTurnIdx % 3 === 0
+        ? "Could you repeat that part clearly, please?"
+        : dialogueTurnIdx % 3 === 1
+        ? "I agree with you, and I want to add one detail."
+        : "I see your view, however let us check another example.";
+    const alt2 = "Sorry, I did not read the textbook at all yesterday.";
+    return [turn.en, alt1, alt2];
+  }, [dialogueTurns, dialogueTurnIdx]);
+
   const handleSubmitDialogueTurn = (spokenOverride?: string) => {
-    const turn = lesson.dialogue[dialogueTurnIdx];
+    const turn = dialogueTurns[dialogueTurnIdx];
     if (!turn) return;
     const text = (spokenOverride ?? dialogueInput).trim();
     if (!text) return;
     const res = computeWordAccuracy(turn.en, text);
+    const writeEval = evaluateWritingWithCategories(text, { minWords: 2 });
+
+    let gentleTip: string | undefined;
+    if (res.score < 65 || writeEval.issues.some((i) => i.category === "قاعدة")) {
+      const ruleIssue = writeEval.issues.find((i) => i.category === "قاعدة");
+      gentleTip = ruleIssue
+        ? `توجيه لطيف: ${ruleIssue.detailAr} — جرّب تعديل ردك وإرساله ثانية.`
+        : "توجيه لطيف: اقترب أكثر من صياغة الموقف وأعد المحاولة بصوت واضح أو جملة أدق.";
+    }
+
     setTurnScores((prev) => ({ ...prev, [dialogueTurnIdx]: res.score }));
     setTurnFeedback((prev) => ({
       ...prev,
-      [dialogueTurnIdx]: { text, score: res.score, missed: res.missedWords },
+      [dialogueTurnIdx]: {
+        text,
+        score: res.score,
+        missed: res.missedWords,
+        gentleTip,
+      },
     }));
     recordLatestOnly(text, res.score, res.missedWords);
+    if (!gentleTip) {
+      setDialogueInput("");
+    }
+  };
+
+  const handleAdvanceDialogue = () => {
+    if (dialogueTurnIdx + 1 < dialogueTurns.length) {
+      setDialogueTurnIdx((i) => i + 1);
+      setDialogueInput("");
+    } else {
+      const elapsed = Math.max(4, dialogueElapsedSec);
+      const avgVals = Object.values(turnScores);
+      const avgScore =
+        avgVals.length > 0
+          ? Math.round(avgVals.reduce((a, b) => a + b, 0) / avgVals.length)
+          : 82;
+
+      if (!isSpeedReplayMode) {
+        setDialogueFirstSeconds(elapsed);
+        setDialogueBestSeconds((prev) => (prev === null ? elapsed : Math.min(prev, elapsed)));
+        setDialogueRun1Avg(avgScore);
+      } else {
+        setDialogueBestSeconds((prev) => (prev === null ? elapsed : Math.min(prev, elapsed)));
+      }
+      setDialogueCompletedRun(true);
+    }
+  };
+
+  const handleStartSpeedReplay = () => {
+    setIsSpeedReplayMode(true);
+    setDialogueCompletedRun(false);
+    setDialogueTurnIdx(0);
     setDialogueInput("");
+    setTurnScores({});
+    setTurnFeedback({});
+    setDialogueElapsedSec(0);
+    setHideMyLines(true);
+  };
+
+  // Mediation Task Evaluator
+  const handleEvaluateMediation = () => {
+    if (!mediationInput.trim()) return;
+    const allowArabic =
+      mediationTask.taskType === "transfer_ar_en" || mediationTask.taskType === "story_retell";
+    const res = evaluateWritingWithCategories(mediationInput, {
+      keywords: allowArabic ? [] : mediationTask.keywords,
+      minWords: 5,
+      allowArabic,
+    });
+    setMediationEval(res);
+    setMediationAttempts((c) => c + 1);
+    if (res.passed && !mediationRewrite) {
+      setMediationRewrite(mediationInput.trim());
+    }
   };
 
   const handleSendSocraticChat = async (msgOverride?: string) => {
@@ -573,6 +849,8 @@ export const LessonPlayerModal: React.FC<LessonPlayerModalProps> = ({
           explanationAr: e.ruleAr,
           lessonId: lesson.id,
           lessonTitleAr: lesson.titleAr,
+          srsIntervalDays: 1 as SrsIntervalDays,
+          srsStepIndex: 0,
           drillQuestion: {
             promptEn: `Choose the corrected expression for "${e.wrongForm}":`,
             options: [e.correctForm, e.wrongForm],
@@ -596,7 +874,7 @@ export const LessonPlayerModal: React.FC<LessonPlayerModalProps> = ({
     speakEnglish(replyData.replyEn, accent, speechRate);
   };
 
-  // Metrics computation
+  // Metrics Computation
   const quizPct = useMemo(() => {
     if (activeQuestions.length === 0) return 100;
     return Math.round((correctQIds.length / activeQuestions.length) * 100);
@@ -614,10 +892,34 @@ export const LessonPlayerModal: React.FC<LessonPlayerModalProps> = ({
     return Math.round(vals.reduce((a, b) => a + b, 0) / vals.length);
   }, [turnScores, isRemediationOnly]);
 
-  const summaryPct = summaryResult ? summaryResult.score : isRemediationOnly ? 85 : 78;
+  const writingPct = useMemo(() => {
+    const evals = Object.values(writingStageEval);
+    if (evals.length === 0) return isRemediationOnly ? 85 : 78;
+    const base = Math.round(evals.reduce((s, r) => s + r.score, 0) / evals.length);
+    const rewrittenBonus = Object.values(writingRewrittenDone).filter(Boolean).length * 2;
+    return Math.min(100, base + rewrittenBonus);
+  }, [writingStageEval, writingRewrittenDone, isRemediationOnly]);
+
+  const dictationPct = useMemo(() => {
+    const evals = Object.values(dicEvalMap);
+    if (evals.length === 0) return isRemediationOnly ? 85 : 78;
+    return Math.round(evals.reduce((s, r) => s + r.score, 0) / evals.length);
+  }, [dicEvalMap, isRemediationOnly]);
+
+  const mediationPct = useMemo(() => {
+    if (!mediationEval) return isRemediationOnly ? 85 : 80;
+    return mediationRewriteDone ? Math.min(100, mediationEval.score + 4) : mediationEval.score;
+  }, [mediationEval, mediationRewriteDone, isRemediationOnly]);
+
+  const summaryPct = Math.round((writingPct + mediationPct) / 2);
 
   const overallPct = Math.round(
-    quizPct * 0.45 + pronPct * 0.2 + dialoguePct * 0.2 + summaryPct * 0.15
+    quizPct * 0.35 +
+      pronPct * 0.15 +
+      dialoguePct * 0.15 +
+      writingPct * 0.15 +
+      dictationPct * 0.1 +
+      mediationPct * 0.1
   );
   const mastered = overallPct >= 80;
 
@@ -628,6 +930,12 @@ export const LessonPlayerModal: React.FC<LessonPlayerModalProps> = ({
     }
     const lastShadow = Object.values(shadowScores).slice(-1)[0]?.text || "";
     const finalTranscript = latestRecording?.text || lastShadow;
+    const combinedSummaryText =
+      wFreeInput.trim() ||
+      mediationInput.trim() ||
+      wGuidedParaInput.trim() ||
+      "Completed interactive lesson.";
+
     const record: LessonCompletionRecord = {
       id: `comp-${Date.now().toString(36)}`,
       studentCode: user.code,
@@ -641,10 +949,17 @@ export const LessonPlayerModal: React.FC<LessonPlayerModalProps> = ({
       pronunciationScore: pronPct,
       dialogueScore: dialoguePct,
       summaryScore: summaryPct,
+      writingScore: writingPct,
+      dictationScore: dictationPct,
+      mediationScore: mediationPct,
+      readingScore: quizPct,
+      vocabScore: Math.min(100, Math.round((quizPct + dictationPct) / 2)),
+      dialogueFirstSeconds: dialogueFirstSeconds ?? undefined,
+      dialogueBestSeconds: dialogueBestSeconds ?? undefined,
       overallScore: overallPct,
       mastered,
       weakQuestionIds: wrongQIds,
-      summaryText: summaryText || "Completed interactive lesson.",
+      summaryText: combinedSummaryText,
       lastTranscript: finalTranscript,
       completedAt: new Date().toISOString(),
       synced: isOnline,
@@ -672,6 +987,36 @@ export const LessonPlayerModal: React.FC<LessonPlayerModalProps> = ({
   };
 
   const studentChatTurns = chatHistory.filter((m) => m.sender === "student").length;
+  const activeShadowDiag = useMemo(
+    () =>
+      diagnosePhonemeAndStress(
+        shadowSentences[shadowIndex] || "",
+        shadowScores[shadowIndex]?.text
+      ),
+    [shadowSentences, shadowIndex, shadowScores]
+  );
+
+  const stageTitleMap: Record<number, string> = {
+    1: "المرحلة 1: أكمل الكلمة الناقصة في جملة من النص",
+    2: "المرحلة 2: رتّب الكلمات لتكوين جملة صحيحة",
+    3: "المرحلة 3: رتّب الجمل لتكوين فقرة مترابطة",
+    4: "المرحلة 4: اكتب جملة كاملة باستخدام الكلمة المعطاة",
+    5: "المرحلة 5: اكتب فقرة قصيرة بمساعدة كلمات مفتاحية وبدايات جمل",
+    6:
+      lesson.kind === "story"
+        ? "المرحلة 6: اكتب نهاية مختلفة مقترحة للقصة"
+        : "المرحلة 6: كتابة حرة قصيرة عن موضوع الدرس",
+  };
+
+  const currentStageEval = writingStageEval[currentWritingStage];
+  const currentStageAttempts = writingSelfAttempts[currentWritingStage] || 0;
+  const currentStageRevealed = writingRevealed[currentWritingStage] || false;
+  const currentStageRewritten = writingRewrittenDone[currentWritingStage] || false;
+
+  const dicEval = dicEvalMap[dicIndex];
+  const dicAttemptCount = dicAttempts[dicIndex] || 0;
+  const dicModelRevealed = dicRevealed[dicIndex] || false;
+  const dicDone = dicRewrittenDone[dicIndex] || false;
 
   return (
     <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-2 sm:p-4">
@@ -715,17 +1060,13 @@ export const LessonPlayerModal: React.FC<LessonPlayerModalProps> = ({
               type="button"
               onClick={() => setAccent((a) => (a === "en-US" ? "en-GB" : "en-US"))}
               className="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-100 whitespace-nowrap"
-              title="تبديل اللهجة الافتراضية"
             >
               {accent === "en-US" ? "أمريكي" : "بريطاني"}
             </button>
             <button
               type="button"
-              onClick={() =>
-                setSpeedMode((m) => (m === "normal" ? "slow" : "normal"))
-              }
+              onClick={() => setSpeedMode((m) => (m === "normal" ? "slow" : "normal"))}
               className="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-100 whitespace-nowrap"
-              title="تبديل سرعة النطق"
             >
               {speedMode === "slow" ? "بطيء" : "عادي"}
             </button>
@@ -743,10 +1084,10 @@ export const LessonPlayerModal: React.FC<LessonPlayerModalProps> = ({
           </div>
         </div>
 
-        {/* Stepper Bar */}
+        {/* Stepper Bar (respecting Doctor activity toggles) */}
         <div className="px-4 sm:px-6 py-2.5 border-b border-slate-100 bg-white flex items-center justify-between gap-4 overflow-x-auto">
           <div className="flex items-center gap-1.5 shrink-0">
-            {([1, 2, 3, 4, 5, 6, 7, 8, 9] as PlayerStep[]).map((s) => (
+            {visibleSteps.map((s, visIdx) => (
               <button
                 key={s}
                 type="button"
@@ -761,7 +1102,7 @@ export const LessonPlayerModal: React.FC<LessonPlayerModalProps> = ({
                     : "bg-slate-100 text-slate-500 hover:bg-slate-200"
                 }`}
               >
-                {s}. {STEP_LABELS[s]}
+                {visIdx + 1}. {STEP_LABELS[s]}
               </button>
             ))}
           </div>
@@ -776,7 +1117,7 @@ export const LessonPlayerModal: React.FC<LessonPlayerModalProps> = ({
                 <div>
                   <h3 className="text-lg font-bold text-slate-900">1. الاستماع بدون نص</h3>
                   <p className="text-sm text-slate-600">
-                    استمع أولاً بتركيز دون قراءة النص ({lesson.listeningTargetSeconds} ثانية مستهدفة) لتدريب الأذن الأكاديمية.
+                    استمع أولاً بتركيز دون قراءة النص ({lesson.listeningTargetSeconds} ثانية مستهدفة) لتدريب الأذن.
                   </p>
                 </div>
                 <span className="font-mono-num text-sm font-semibold text-[#0F294A] bg-slate-100 px-3 py-1.5 rounded-lg">
@@ -914,7 +1255,7 @@ export const LessonPlayerModal: React.FC<LessonPlayerModalProps> = ({
                 <div>
                   <h3 className="text-lg font-bold text-slate-900">2. النص التفاعلي والقاموس</h3>
                   <p className="text-sm text-slate-600">
-                    اضغط على أي كلمة ملوّنة لنطقها وفتح بطاقتها، أو اضغط أي جملة أدناه للاستماع لها بـ US أو UK.
+                    اضغط على أي كلمة ملوّنة لنطقها وفتح بطاقتها، وحفظها هي وعباراتها الجاهزة في كلماتك.
                   </p>
                 </div>
                 <SpeakDualButtons
@@ -951,11 +1292,10 @@ export const LessonPlayerModal: React.FC<LessonPlayerModalProps> = ({
                     )}
                   </p>
                   <p className="text-[11px] text-slate-500 mt-3 pt-2 border-t border-slate-100">
-                    اضغط أي كلمة ملوّنة لسماع نطقها وعرض معناها مع زر «حفظ في كلماتي».
+                    اضغط أي كلمة ملوّنة لسماع نطقها وعرض معناها وما يصاحبها من كلمات وعبارتها الجاهزة.
                   </p>
                 </div>
 
-                {/* Unified Word Card (Identical to Comprehensive Dictionary) */}
                 <div className="lg:col-span-6">
                   {activeUnifiedWord ? (
                     <UnifiedWordCard
@@ -965,6 +1305,10 @@ export const LessonPlayerModal: React.FC<LessonPlayerModalProps> = ({
                       onSaveToReview={() => {
                         if (selectedVocab) onAddToDictionary(selectedVocab, lesson, false);
                       }}
+                      onSavePhrase={(pEn, pAr) => handleSavePhrase(pEn, pAr)}
+                      phraseAlreadySaved={isPhraseSavedInDict(
+                        activeUnifiedWord.readyPhraseEn || activeUnifiedWord.collocationEn
+                      )}
                       onUpdateStatus={onUpdateWordStatus}
                       onMarkSrs={onMarkWordSrs}
                       onRecordPronunciation={(wordKey, score, spokenText, missedWords) => {
@@ -980,11 +1324,10 @@ export const LessonPlayerModal: React.FC<LessonPlayerModalProps> = ({
                 </div>
               </div>
 
-              {/* Clickable Sentence-by-Sentence Listening Strip */}
               {lesson.listeningSentences.length > 0 && (
                 <div className="space-y-2">
                   <div className="text-xs font-bold text-[#0F294A]">
-                    اضغط أي جملة لسماع نطقها منفردة (US / UK):
+                    اضغط أي جملة لسماع نطقها منفردة:
                   </div>
                   <div className="space-y-1.5">
                     {lesson.listeningSentences.map((sent, idx) => (
@@ -1006,7 +1349,6 @@ export const LessonPlayerModal: React.FC<LessonPlayerModalProps> = ({
                 </div>
               )}
 
-              {/* All Key Vocabulary List */}
               <div className="space-y-2">
                 <h4 className="text-sm font-bold text-slate-800">
                   مفردات الوحدة ({lesson.vocabulary.length} كلمات)
@@ -1066,7 +1408,7 @@ export const LessonPlayerModal: React.FC<LessonPlayerModalProps> = ({
             </div>
           )}
 
-          {/* STEP 3: GRAMMAR IN CONTEXT FIRST & READY PHRASES */}
+          {/* STEP 3: GRAMMAR IN CONTEXT & READY PHRASES */}
           {step === 3 && (
             <div className="space-y-5">
               <div>
@@ -1074,7 +1416,7 @@ export const LessonPlayerModal: React.FC<LessonPlayerModalProps> = ({
                   3. القاعدة من سياق النص أولاً والعبارات الجاهزة
                 </h3>
                 <p className="text-sm text-slate-600">
-                  تظهر القاعدة مباشرة من جملة قرأتها الآن: لاحظ التغيير، اقرأ الشرح في سطرين، ثم طبّق بـ 3 أسئلة ونطق جملة.
+                  تظهر القاعدة مباشرة من جملة قرأتها الآن، وتستطيع حفظ أي عبارة جاهزة مباشرة في كلماتك.
                 </p>
               </div>
 
@@ -1087,32 +1429,55 @@ export const LessonPlayerModal: React.FC<LessonPlayerModalProps> = ({
               />
 
               <div className="space-y-2.5">
-                <h4 className="text-sm font-bold text-slate-900">عبارات جاهزة للحوار الحقيقي (اضغط الجملة أو US / UK)</h4>
+                <h4 className="text-sm font-bold text-slate-900">عبارات جاهزة للاستخدام (احفظها للتكرار المتباعد)</h4>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  {lesson.readyPhrases.map((p, idx) => (
-                    <div
-                      key={idx}
-                      className="p-3.5 rounded-xl border border-slate-200 bg-white flex flex-wrap items-center justify-between gap-2"
-                    >
-                      <button
-                        type="button"
-                        onClick={() => handleSpeak(p.en)}
-                        className="space-y-0.5 text-right flex-1 min-w-[160px]"
+                  {lesson.readyPhrases.map((p, idx) => {
+                    const saved = isPhraseSavedInDict(p.en);
+                    return (
+                      <div
+                        key={idx}
+                        className="p-3.5 rounded-xl border border-slate-200 bg-white space-y-2"
                       >
-                        <div className="font-en text-sm font-semibold text-slate-900 hover:text-[#0F294A] text-left">
-                          {p.en}
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <button
+                            type="button"
+                            onClick={() => handleSpeak(p.en)}
+                            className="space-y-0.5 text-right flex-1 min-w-[160px]"
+                          >
+                            <div className="font-en text-sm font-semibold text-slate-900 hover:text-[#0F294A] text-left">
+                              {p.en}
+                            </div>
+                            <div className="text-xs text-slate-600">{p.ar}</div>
+                          </button>
+                          <SpeakDualButtons text={p.en} speedMode={speedMode} compact />
                         </div>
-                        <div className="text-xs text-slate-600">{p.ar}</div>
-                      </button>
-                      <SpeakDualButtons text={p.en} speedMode={speedMode} compact />
-                    </div>
-                  ))}
+                        {onSavePhraseToDictionary && (
+                          <div className="pt-1 border-t border-slate-100 flex justify-end">
+                            {saved ? (
+                              <span className="text-[11px] font-bold text-emerald-700 flex items-center gap-1">
+                                <CheckCircle2 className="w-3.5 h-3.5" /> محفوظة في كلماتي
+                              </span>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => handleSavePhrase(p.en, p.ar)}
+                                className="px-2.5 py-1 rounded-lg border border-emerald-300 bg-emerald-50 text-emerald-800 text-[11px] font-bold flex items-center gap-1 hover:bg-emerald-100"
+                              >
+                                <BookmarkPlus className="w-3.5 h-3.5" />
+                                حفظ العبارة في كلماتي
+                              </button>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
                 </div>
               </div>
             </div>
           )}
 
-          {/* STEP 4: ADAPTIVE QUESTIONS WITH ATTEMPTS COUNTER & INSTANT SCORE */}
+          {/* STEP 4: INTERACTIVE QUESTIONS */}
           {step === 4 && !quizStarted && (
             <div className="rounded-2xl border border-slate-200 bg-white p-6 text-center space-y-4">
               <h3 className="text-xl font-bold text-[#0F294A]">
@@ -1168,10 +1533,10 @@ export const LessonPlayerModal: React.FC<LessonPlayerModalProps> = ({
               </p>
               <button
                 type="button"
-                onClick={() => setStep(isRemediationOnly ? 9 : 5)}
+                onClick={() => setStep(isRemediationOnly ? 9 : getNextStep(4))}
                 className="min-h-[46px] px-6 py-2.5 rounded-xl bg-emerald-700 text-white text-sm font-bold hover:bg-emerald-800"
               >
-                {isRemediationOnly ? "عرض النتيجة النهائية" : "الانتقال إلى الترديد والنطق"}
+                {isRemediationOnly ? "عرض النتيجة النهائية" : "الانتقال إلى الخطوة التالية"}
               </button>
             </div>
           )}
@@ -1208,9 +1573,7 @@ export const LessonPlayerModal: React.FC<LessonPlayerModalProps> = ({
                     </span>
                     <span aria-hidden="true">·</span>
                     <span className="font-semibold text-[#0F294A]">
-                      {isPracticeOnly
-                        ? "وضع التدريب"
-                        : `المحاولات المتبقية: ${remainingAttempts}`}
+                      {isPracticeOnly ? "وضع التدريب" : `المحاولات المتبقية: ${remainingAttempts}`}
                     </span>
                   </div>
                 </div>
@@ -1334,7 +1697,7 @@ export const LessonPlayerModal: React.FC<LessonPlayerModalProps> = ({
                       <div className="font-bold">
                         {qIsCorrect
                           ? "إجابة صحيحة! أحسنت."
-                          : "حاول فهم السبب — تم حفظ الخطأ في بنك أخطائك:"}
+                          : "حاول فهم السبب — تم حفظ الخطأ للمراجعة المتباعدة:"}
                       </div>
                       {!qIsCorrect && (
                         <div className="text-xs font-semibold">
@@ -1348,7 +1711,7 @@ export const LessonPlayerModal: React.FC<LessonPlayerModalProps> = ({
                         <div className="p-2.5 rounded-lg bg-white/80 border border-slate-200/80 flex items-center justify-between gap-2">
                           <div className="text-xs">
                             <span className="font-bold text-[#0F294A]">
-                              {!qIsCorrect ? "3. الدليل من القصة: " : "الدليل من النص: "}
+                              {!qIsCorrect ? "3. الدليل من النص: " : "الدليل من النص: "}
                             </span>
                             <span className="font-en text-slate-800">
                               "{currentQuestion.evidenceSentenceEn || lesson.listeningSentences[0]}"
@@ -1370,7 +1733,6 @@ export const LessonPlayerModal: React.FC<LessonPlayerModalProps> = ({
                       )}
                     </div>
 
-                    {/* Adaptive Similar Question if missed */}
                     {!qIsCorrect && !showSimilar && (
                       <button
                         type="button"
@@ -1438,14 +1800,14 @@ export const LessonPlayerModal: React.FC<LessonPlayerModalProps> = ({
             </div>
           )}
 
-          {/* STEP 5: SHADOWING & PRONUNCIATION */}
+          {/* STEP 5: SHADOWING, PRONUNCIATION & PHONEME/STRESS COACHING */}
           {step === 5 && (
             <div className="space-y-5">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
-                  <h3 className="text-lg font-bold text-slate-900">5. الترديد ونسبة النطق</h3>
+                  <h3 className="text-lg font-bold text-slate-900">5. الترديد وتشخيص الصوت والنبر</h3>
                   <p className="text-sm text-slate-600">
-                    استمع للجملة ثم ردّدها (3–8 ثوانٍ). لا نحفظ ملفات صوت ثقيلة، بل نحفظ النسبة والنص فقط.
+                    استمع للجملة ثم ردّدها (أو اكتبها) لمعرفة نسبة النطق والصوت والنبر الدقيقين.
                   </p>
                 </div>
                 <span className="text-xs font-semibold text-slate-600">
@@ -1458,10 +1820,36 @@ export const LessonPlayerModal: React.FC<LessonPlayerModalProps> = ({
                   type="button"
                   onClick={() => handleSpeak(shadowSentences[shadowIndex])}
                   className="w-full text-left font-en text-lg font-bold text-[#0F294A] hover:text-emerald-700 bg-slate-50 p-4 rounded-xl border border-slate-200"
-                  title="اضغط الجملة لسماعها"
                 >
                   {shadowSentences[shadowIndex]}
                 </button>
+
+                {/* Phoneme & Minimal Pair Coaching Panel */}
+                <div className="p-3.5 rounded-xl border border-slate-200 bg-slate-50 space-y-2 text-xs">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-bold text-[#0F294A]">تركيز النطق والنبر:</span>
+                    <span className="font-bold text-indigo-800">{activeShadowDiag.focusSoundLabel}</span>
+                  </div>
+                  <p className="text-slate-700">{activeShadowDiag.soundErrorTipAr}</p>
+                  <div className="flex flex-wrap items-center gap-2 pt-1">
+                    <span className="text-[11px] font-bold text-slate-600">كلمتان متشابهتان بصوت واحد:</span>
+                    <button
+                      type="button"
+                      onClick={() => handleSpeak(activeShadowDiag.minimalPair.wordA)}
+                      className="px-2.5 py-1 rounded-lg bg-white border border-slate-300 font-en font-bold text-[#0F294A]"
+                    >
+                      🔊 {activeShadowDiag.minimalPair.wordA}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleSpeak(activeShadowDiag.minimalPair.wordB)}
+                      className="px-2.5 py-1 rounded-lg bg-white border border-slate-300 font-en font-bold text-[#0F294A]"
+                    >
+                      🔊 {activeShadowDiag.minimalPair.wordB}
+                    </button>
+                    <span className="text-[11px] text-slate-600">{activeShadowDiag.minimalPair.diffAr}</span>
+                  </div>
+                </div>
 
                 <div className="flex flex-wrap items-center justify-between gap-2.5">
                   <SpeakDualButtons
@@ -1505,7 +1893,6 @@ export const LessonPlayerModal: React.FC<LessonPlayerModalProps> = ({
                   </div>
                 )}
 
-                {/* Instant Keyboard Fallback with Same Training Score */}
                 <div className="space-y-2 pt-2 border-t border-slate-100">
                   <label className="block text-xs text-slate-600">
                     بديل الكتابة الفوري (يعطي نفس الدرجة التدريبية عند تعذر الميكروفون أو الهدوء):
@@ -1544,7 +1931,7 @@ export const LessonPlayerModal: React.FC<LessonPlayerModalProps> = ({
                     </div>
                     {shadowScores[shadowIndex].missed.length > 0 && (
                       <div className="text-xs text-slate-700">
-                        كلمات ناقصة/تحتاج وضوحاً أكثر:{" "}
+                        كلمات تحتاج وضوحاً أكثر:{" "}
                         <span className="font-en font-semibold text-rose-700">
                           {shadowScores[shadowIndex].missed.join(", ")}
                         </span>
@@ -1572,129 +1959,766 @@ export const LessonPlayerModal: React.FC<LessonPlayerModalProps> = ({
                         setShadowIndex((i) => i + 1);
                         setShadowManualText("");
                       } else {
-                        setStep(6);
+                        setStep(getNextStep(5));
                       }
                     }}
                     className="px-5 py-2 rounded-xl bg-[#0F294A] text-white text-xs font-semibold"
                   >
-                    {shadowIndex + 1 < shadowSentences.length ? "الجملة التالية" : "الانتقال للتلخيص"}
+                    {shadowIndex + 1 < shadowSentences.length ? "الجملة التالية" : "الخطوة التالية"}
                   </button>
                 </div>
               </div>
             </div>
           )}
 
-          {/* STEP 6: TWO-LINE SUMMARY */}
+          {/* STEP 6: GRADUATED WRITING + AUDIO DICTATION + SELF-CORRECTION */}
           {step === 6 && (
-            <div className="space-y-5">
-              <div>
-                <h3 className="text-lg font-bold text-slate-900">6. تلخيص الدرس في سطرين</h3>
-                <p className="text-sm text-slate-600">{lesson.summaryPromptAr}</p>
-                <p className="font-en text-xs text-slate-500 mt-1">{lesson.summaryPromptEn}</p>
+            <div className="space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-lg font-bold text-slate-900">
+                    بناء الكتابة المتدرج والإملاء المسموع
+                  </h3>
+                  <p className="text-xs text-slate-600">
+                    تدرّج من الكلمة إلى الفقرة؛ يوضح لك التصحيح نوع الخطأ باللون ويدعوك لتعديله بنفسك أولاً قبل إظهار الصواب ثم إعادة الكتابة.
+                  </p>
+                </div>
+                <div className="flex items-center gap-1.5 bg-slate-100 p-1 rounded-xl">
+                  {actCfg.enableGraduatedWriting && (
+                    <button
+                      type="button"
+                      onClick={() => setStep6Tab("writing")}
+                      className={`px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 ${
+                        step6Tab === "writing"
+                          ? "bg-white text-[#0F294A] shadow-xs"
+                          : "text-slate-600"
+                      }`}
+                    >
+                      <PenTool className="w-3.5 h-3.5" /> بناء الكتابة
+                    </button>
+                  )}
+                  {actCfg.enableDictation && (
+                    <button
+                      type="button"
+                      onClick={() => setStep6Tab("dictation")}
+                      className={`px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 ${
+                        step6Tab === "dictation"
+                          ? "bg-white text-[#0F294A] shadow-xs"
+                          : "text-slate-600"
+                      }`}
+                    >
+                      <Headphones className="w-3.5 h-3.5" /> إملاء مسموع
+                    </button>
+                  )}
+                </div>
               </div>
 
-              <div className="rounded-2xl border border-slate-200 bg-white p-5 space-y-4">
-                <textarea
-                  rows={4}
-                  value={summaryText}
-                  onChange={(e) => setSummaryText(e.target.value)}
-                  placeholder="Write two clear English sentences summarizing this unit..."
-                  className="font-en w-full p-3.5 rounded-xl border border-slate-300 text-sm focus:outline-none focus:border-[#0F294A]"
-                />
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="text-xs text-slate-500">
-                    {isOnline && geminiRemaining > 0
-                      ? `مساعد التقييم الذكي (متبقي ${geminiRemaining}/5 محاولات اليوم)`
-                      : "سيتم التصحيح محلياً على جهازك مجاناً"}
+              {/* SUB-TAB A: GRADUATED WRITING */}
+              {step6Tab === "writing" && actCfg.enableGraduatedWriting && (
+                <div className="space-y-4">
+                  {/* Stage Navigation Strip */}
+                  <div className="flex flex-wrap gap-1.5">
+                    {enabledWritingStages.map((stNum, idx) => {
+                      const stDone = Boolean(writingRewrittenDone[stNum] || writingStageEval[stNum]?.passed);
+                      return (
+                        <button
+                          key={stNum}
+                          type="button"
+                          onClick={() => setWritingStageIdx(idx)}
+                          className={`px-3 py-1.5 rounded-lg border text-xs font-bold transition-colors ${
+                            writingStageIdx === idx
+                              ? "bg-[#0F294A] text-white border-[#0F294A]"
+                              : stDone
+                              ? "bg-emerald-50 text-emerald-800 border-emerald-200"
+                              : "bg-white text-slate-600 border-slate-200"
+                          }`}
+                        >
+                          {idx + 1}.{" "}
+                          {stNum === 1
+                            ? "كلمة ناقصة"
+                            : stNum === 2
+                            ? "ترتيب كلمات"
+                            : stNum === 3
+                            ? "ترتيب جمل"
+                            : stNum === 4
+                            ? "جملة بكلمة"
+                            : stNum === 5
+                            ? "فقرة بمساعدة"
+                            : lesson.kind === "story"
+                            ? "نهاية مختلفة"
+                            : "كتابة حرة"}
+                          {stDone ? " ✓" : ""}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {/* Active Stage Card */}
+                  <div className="rounded-2xl border border-slate-200 bg-white p-5 space-y-4">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <h4 className="text-sm font-extrabold text-[#0F294A]">
+                        {stageTitleMap[currentWritingStage]}
+                      </h4>
+                      <span className="text-[11px] font-semibold text-slate-500">
+                        دون إنترنت · مولّد من نص {lesson.kind === "story" ? "القصة" : "الدرس"}
+                      </span>
+                    </div>
+
+                    {/* Stage 1: Missing Word */}
+                    {currentWritingStage === 1 && (
+                      <div className="space-y-3">
+                        <p className="text-xs text-slate-600">{writingPack.missingWord.hintAr}</p>
+                        <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 font-en text-base font-bold text-[#0F294A]">
+                          {writingPack.missingWord.sentenceWithBlankEn}
+                        </div>
+                        <input
+                          type="text"
+                          value={wMissingInput}
+                          onChange={(e) => setWMissingInput(e.target.value)}
+                          placeholder="اكتب الكلمة الناقصة فقط..."
+                          className="font-en w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm"
+                        />
+                      </div>
+                    )}
+
+                    {/* Stage 2: Order Words */}
+                    {currentWritingStage === 2 && (
+                      <div className="space-y-3">
+                        <p className="text-xs text-slate-600">{writingPack.wordOrder.hintAr}</p>
+                        <div className="min-h-[50px] p-3 rounded-xl border border-slate-300 bg-slate-50 flex flex-wrap gap-2 items-center font-en">
+                          {wWordOrderPicked.length === 0 ? (
+                            <span className="text-xs text-slate-400">اضغط الكلمات بالترتيب لتكوين جملة...</span>
+                          ) : (
+                            wWordOrderPicked.map((w, idx) => (
+                              <button
+                                key={idx}
+                                type="button"
+                                onClick={() =>
+                                  setWWordOrderPicked((prev) => prev.filter((_, i) => i !== idx))
+                                }
+                                className="px-3 py-1 rounded-lg bg-[#0F294A] text-white text-sm font-semibold"
+                              >
+                                {w}
+                              </button>
+                            ))
+                          )}
+                        </div>
+                        <div className="flex flex-wrap gap-2 font-en">
+                          {writingPack.wordOrder.words.map((w, idx) => {
+                            const usedCount = wWordOrderPicked.filter((x) => x === w).length;
+                            const totalCount = writingPack.wordOrder.words.filter((x) => x === w).length;
+                            const used = usedCount >= totalCount;
+                            return (
+                              <button
+                                key={`${w}-${idx}`}
+                                type="button"
+                                disabled={used}
+                                onClick={() => setWWordOrderPicked((prev) => [...prev, w])}
+                                className={`px-3 py-1.5 rounded-lg border text-sm font-semibold ${
+                                  used
+                                    ? "bg-slate-100 text-slate-400 border-slate-200"
+                                    : "bg-white text-slate-800 border-slate-300 hover:border-[#0F294A]"
+                                }`}
+                              >
+                                {w}
+                              </button>
+                            );
+                          })}
+                          {wWordOrderPicked.length > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => setWWordOrderPicked([])}
+                              className="px-3 py-1.5 rounded-lg text-xs text-slate-600 hover:bg-slate-100"
+                            >
+                              مسح الترتيب
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Stage 3: Order Sentences */}
+                    {currentWritingStage === 3 && (
+                      <div className="space-y-3">
+                        <p className="text-xs text-slate-600">{writingPack.sentenceOrder.hintAr}</p>
+                        <div className="min-h-[60px] p-3 rounded-xl border border-slate-300 bg-slate-50 space-y-1.5 font-en text-xs">
+                          {wSentOrderPicked.length === 0 ? (
+                            <span className="text-slate-400">اضغط الجمل أدناه بالترتيب لتكوين فقرة...</span>
+                          ) : (
+                            wSentOrderPicked.map((s, idx) => (
+                              <button
+                                key={idx}
+                                type="button"
+                                onClick={() =>
+                                  setWSentOrderPicked((prev) => prev.filter((_, i) => i !== idx))
+                                }
+                                className="block w-full text-left p-2 rounded-lg bg-[#0F294A] text-white"
+                              >
+                                {idx + 1}. {s}
+                              </button>
+                            ))
+                          )}
+                        </div>
+                        <div className="space-y-2 font-en text-xs">
+                          {writingPack.sentenceOrder.sentences.map((s, idx) => {
+                            const used = wSentOrderPicked.includes(s);
+                            return (
+                              <button
+                                key={idx}
+                                type="button"
+                                disabled={used}
+                                onClick={() => setWSentOrderPicked((prev) => [...prev, s])}
+                                className={`w-full text-left p-3 rounded-xl border font-semibold ${
+                                  used
+                                    ? "bg-slate-100 text-slate-400 border-slate-200"
+                                    : "bg-white text-slate-800 border-slate-300 hover:border-[#0F294A]"
+                                }`}
+                              >
+                                {s}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Stage 4: Write Sentence with Given Word */}
+                    {currentWritingStage === 4 && (
+                      <div className="space-y-3">
+                        <p className="text-xs text-slate-600">{writingPack.guidedSentence.hintAr}</p>
+                        <div className="flex flex-wrap items-center gap-2 text-xs">
+                          <span className="font-bold text-slate-700">الكلمة المطلوبة:</span>
+                          <span className="px-2.5 py-1 rounded-lg bg-emerald-50 border border-emerald-200 font-en font-extrabold text-emerald-900">
+                            {writingPack.guidedSentence.targetWord}
+                          </span>
+                          <span className="text-slate-500 font-en">
+                            (بداية مساعدة: {writingPack.guidedSentence.starterEn})
+                          </span>
+                        </div>
+                        <input
+                          type="text"
+                          value={wGuidedSentInput}
+                          onChange={(e) => setWGuidedSentInput(e.target.value)}
+                          placeholder={`Write a complete sentence using "${writingPack.guidedSentence.targetWord}"...`}
+                          className="font-en w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm"
+                        />
+                      </div>
+                    )}
+
+                    {/* Stage 5: Guided Paragraph */}
+                    {currentWritingStage === 5 && (
+                      <div className="space-y-3">
+                        <p className="text-xs text-slate-600">{writingPack.guidedParagraph.hintAr}</p>
+                        <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-1.5 text-xs">
+                          <div>
+                            <strong className="text-[#0F294A]">كلمات مفتاحية: </strong>
+                            <span className="font-en font-bold text-emerald-800">
+                              {writingPack.guidedParagraph.keywords.join(" · ")}
+                            </span>
+                          </div>
+                          <div>
+                            <strong className="text-[#0F294A]">بدايات جمل: </strong>
+                            <span className="font-en text-slate-700">
+                              {writingPack.guidedParagraph.starters.join("  |  ")}
+                            </span>
+                          </div>
+                        </div>
+                        <textarea
+                          rows={3}
+                          value={wGuidedParaInput}
+                          onChange={(e) => setWGuidedParaInput(e.target.value)}
+                          placeholder="Write 2-3 connected sentences using the starters and keywords..."
+                          className="font-en w-full p-3 rounded-xl border border-slate-300 text-sm"
+                        />
+                      </div>
+                    )}
+
+                    {/* Stage 6: Free Short Writing / Story Alternate Ending */}
+                    {currentWritingStage === 6 && (
+                      <div className="space-y-3">
+                        <p className="text-xs font-bold text-slate-700">
+                          {writingPack.freeWriting.promptAr}
+                        </p>
+                        <p className="font-en text-xs text-slate-500">
+                          {writingPack.freeWriting.promptEn}
+                        </p>
+                        <textarea
+                          rows={4}
+                          value={wFreeInput}
+                          onChange={(e) => setWFreeInput(e.target.value)}
+                          placeholder={
+                            lesson.kind === "story"
+                              ? "Write a different ending for this story in 3 short sentences..."
+                              : "Write 3 short sentences about this unit..."
+                          }
+                          className="font-en w-full p-3 rounded-xl border border-slate-300 text-sm"
+                        />
+                      </div>
+                    )}
+
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-[11px] text-slate-500">
+                        أنواع التنبيه بالألوان:{" "}
+                        <span className="text-rose-700 font-bold">إملاء</span> ·{" "}
+                        <span className="text-indigo-700 font-bold">قاعدة</span> ·{" "}
+                        <span className="text-orange-700 font-bold">ترتيب كلمات</span> ·{" "}
+                        <span className="text-amber-700 font-bold">كلمة غير مناسبة</span>
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => handleEvaluateWritingStage(currentWritingStage)}
+                        className="px-5 py-2 rounded-xl bg-[#0F294A] text-white text-xs font-bold hover:bg-blue-950"
+                      >
+                        {currentStageEval && !currentStageEval.passed
+                          ? "فحص تعديلي الذاتي"
+                          : "فحص الكتابة"}
+                      </button>
+                    </div>
+
+                    {/* Color-Coded Self-Correction & Mandatory Rewrite Loop */}
+                    {currentStageEval && (
+                      <div className="p-4 rounded-xl border border-slate-200 bg-slate-50 space-y-3">
+                        <div className="flex items-center justify-between">
+                          <span className="text-xs font-bold text-[#0F294A]">
+                            {currentStageEval.encouragementAr}
+                          </span>
+                          <span className="font-mono-num text-base font-extrabold text-emerald-700">
+                            {currentStageEval.score}%
+                          </span>
+                        </div>
+
+                        {/* Highlighted words */}
+                        {currentStageEval.highlightedTokens.some((t) => t.category) && (
+                          <div className="p-2.5 rounded-lg bg-white border border-slate-200 font-en text-sm flex flex-wrap gap-1.5">
+                            {currentStageEval.highlightedTokens.map((tok, i) => (
+                              <span
+                                key={i}
+                                className={
+                                  tok.category === "إملاء"
+                                    ? "px-1.5 py-0.5 rounded bg-rose-100 text-rose-900 font-bold underline decoration-rose-500"
+                                    : tok.category === "ترتيب كلمات"
+                                    ? "px-1.5 py-0.5 rounded bg-orange-100 text-orange-900 font-bold"
+                                    : "text-slate-800"
+                                }
+                              >
+                                {tok.word}
+                              </span>
+                            ))}
+                          </div>
+                        )}
+
+                        {currentStageEval.issues.length > 0 && (
+                          <div className="space-y-1.5">
+                            {currentStageEval.issues.map((iss, idx) => (
+                              <div
+                                key={idx}
+                                className={`p-2.5 rounded-lg border text-xs ${iss.badgeColorClass}`}
+                              >
+                                <span className="font-extrabold">[{iss.category}] </span>
+                                <span>{iss.detailAr}</span>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+
+                        {/* Self-Correction Gate Before Model Reveal */}
+                        {!currentStageEval.passed && !currentStageRevealed && (
+                          <div className="p-3 rounded-lg bg-amber-50 border border-amber-200 flex flex-wrap items-center justify-between gap-2 text-xs">
+                            <span className="font-semibold text-amber-950">
+                              {currentStageAttempts < 2
+                                ? "الخطوة التالية: عدّل النص أعلاه بنفسك أولاً ثم اضغط «فحص تعديلي الذاتي»."
+                                : "بعد محاولتك الذاتية، يمكنك الآن عرض النموذج المقترح:"}
+                            </span>
+                            {currentStageAttempts >= 2 && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setWritingRevealed((p) => ({
+                                    ...p,
+                                    [currentWritingStage]: true,
+                                  }))
+                                }
+                                className="px-3 py-1.5 rounded-lg bg-amber-600 text-white font-bold"
+                              >
+                                إظهار الصواب المقترح
+                              </button>
+                            )}
+                          </div>
+                        )}
+
+                        {(currentStageRevealed || currentStageEval.passed) && (
+                          <div className="p-2.5 rounded-lg bg-white border border-emerald-200 text-xs">
+                            <strong className="text-emerald-800">الصياغة النموذجية: </strong>
+                            <span className="font-en text-slate-900">
+                              {getModelForWritingStage(currentWritingStage)}
+                            </span>
+                          </div>
+                        )}
+
+                        {/* Mandatory Rewrite Step so writing does not stop at score */}
+                        <div className="pt-2 border-t border-slate-200 space-y-2">
+                          <label className="block text-xs font-bold text-[#0F294A]">
+                            إعادة كتابة الجملة أو الفقرة بعد التصحيح (لتثبيت الصواب):
+                          </label>
+                          <div className="flex flex-wrap gap-2">
+                            <input
+                              type="text"
+                              value={writingRewriteInputs[currentWritingStage] || ""}
+                              onChange={(e) =>
+                                setWritingRewriteInputs((p) => ({
+                                  ...p,
+                                  [currentWritingStage]: e.target.value,
+                                }))
+                              }
+                              placeholder="أعد كتابة الصيغة الصحيحة هنا..."
+                              className="font-en flex-1 min-w-[200px] px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => handleConfirmWritingRewrite(currentWritingStage)}
+                              className="px-4 py-2 rounded-xl bg-emerald-700 text-white text-xs font-bold"
+                            >
+                              {currentStageRewritten ? "تم التثبيت ✓" : "تأكيد الإعادة"}
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    )}
+
+                    <div className="flex justify-between pt-2">
+                      <button
+                        type="button"
+                        disabled={writingStageIdx === 0}
+                        onClick={() => setWritingStageIdx((i) => i - 1)}
+                        className="px-4 py-2 rounded-xl border border-slate-200 text-xs font-semibold disabled:opacity-40"
+                      >
+                        المرحلة السابقة
+                      </button>
+                      {writingStageIdx + 1 < enabledWritingStages.length ? (
+                        <button
+                          type="button"
+                          onClick={() => setWritingStageIdx((i) => i + 1)}
+                          className="px-4 py-2 rounded-xl bg-emerald-700 text-white text-xs font-bold"
+                        >
+                          المرحلة التالية
+                        </button>
+                      ) : actCfg.enableDictation ? (
+                        <button
+                          type="button"
+                          onClick={() => setStep6Tab("dictation")}
+                          className="px-4 py-2 rounded-xl bg-emerald-700 text-white text-xs font-bold"
+                        >
+                          الانتقال إلى الإملاء المسموع
+                        </button>
+                      ) : null}
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* SUB-TAB B: AUDIO DICTATION */}
+              {step6Tab === "dictation" && actCfg.enableDictation && currentDicItem && (
+                <div className="rounded-2xl border border-slate-200 bg-white p-5 space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h4 className="text-sm font-extrabold text-[#0F294A]">
+                      إملاء مسموع ({dicIndex + 1} من {dictationItems.length})
+                    </h4>
+                    <span className="text-[11px] font-semibold text-slate-500">
+                      {currentDicItem.kind === "word" ? "كلمة من النص" : "جملة قصيرة من النص"}
+                    </span>
+                  </div>
+
+                  <p className="text-xs text-slate-700">{currentDicItem.promptAr}</p>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => handleSpeak(currentDicItem.expectedEn)}
+                      className="min-h-[44px] px-5 py-2 rounded-xl bg-[#0F294A] text-white text-xs font-bold flex items-center gap-2"
+                    >
+                      <Volume2 className="w-4 h-4" />
+                      استمع للإملاء
+                    </button>
+                    <SpeakDualButtons
+                      text={currentDicItem.expectedEn}
+                      speedMode={speedMode}
+                      onSpeedChange={setSpeedMode}
+                      showSpeedToggle
+                      compact
+                    />
+                  </div>
+
+                  <div className="flex flex-wrap gap-2">
+                    <input
+                      type="text"
+                      value={dicInput}
+                      onChange={(e) => setDicInput(e.target.value)}
+                      placeholder="اكتب ما سمعته بدقة..."
+                      className="font-en flex-1 min-w-[200px] px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm"
+                    />
+                    <button
+                      type="button"
+                      onClick={handleEvaluateDictation}
+                      className="px-5 py-2.5 rounded-xl bg-emerald-700 text-white text-xs font-bold"
+                    >
+                      {dicEval && !dicEval.passed ? "فحص تعديلي" : "فحص الإملاء"}
+                    </button>
+                  </div>
+
+                  {dicEval && (
+                    <div className="p-4 rounded-xl border border-slate-200 bg-slate-50 space-y-2.5">
+                      <div className="flex items-center justify-between">
+                        <span className="text-xs font-bold text-[#0F294A]">
+                          {dicEval.encouragementAr}
+                        </span>
+                        <span className="font-mono-num font-extrabold text-emerald-700">
+                          {dicEval.score}%
+                        </span>
+                      </div>
+                      {dicEval.issues.map((iss, idx) => (
+                        <div
+                          key={idx}
+                          className={`p-2 rounded-lg border text-xs ${iss.badgeColorClass}`}
+                        >
+                          <span className="font-bold">[{iss.category}] </span>
+                          {iss.detailAr}
+                        </div>
+                      ))}
+
+                      {!dicEval.passed && !dicModelRevealed && (
+                        <div className="p-2.5 rounded-lg bg-amber-50 border border-amber-200 flex flex-wrap items-center justify-between gap-2 text-xs">
+                          <span className="text-amber-950 font-semibold">
+                            {dicAttemptCount < 2
+                              ? "استمع ثانية وصحّح الكلمة بنفسك أولاً قبل إظهار النص."
+                              : "يمكنك الآن التحقق من الإملاء الصحيح:"}
+                          </span>
+                          {dicAttemptCount >= 2 && (
+                            <button
+                              type="button"
+                              onClick={() => setDicRevealed((p) => ({ ...p, [dicIndex]: true }))}
+                              className="px-3 py-1 rounded-lg bg-amber-600 text-white font-bold"
+                            >
+                              إظهار الصواب
+                            </button>
+                          )}
+                        </div>
+                      )}
+
+                      {(dicModelRevealed || dicEval.passed) && (
+                        <div className="p-2.5 rounded-lg bg-white border border-emerald-200 text-xs">
+                          <strong className="text-emerald-800">النص الصحيح: </strong>
+                          <span className="font-en font-bold text-slate-900">
+                            {currentDicItem.expectedEn}
+                          </span>
+                        </div>
+                      )}
+
+                      <div className="pt-2 border-t border-slate-200 flex flex-wrap gap-2 items-center">
+                        <input
+                          type="text"
+                          value={dicRewriteInput}
+                          onChange={(e) => setDicRewriteInput(e.target.value)}
+                          placeholder="أعد كتابة الإملاء الصحيح للتثبيت..."
+                          className="font-en flex-1 min-w-[180px] px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-xs"
+                        />
+                        <button
+                          type="button"
+                          onClick={handleConfirmDictationRewrite}
+                          className="px-3.5 py-1.5 rounded-lg bg-[#0F294A] text-white text-xs font-bold"
+                        >
+                          {dicDone ? "تم التثبيت ✓" : "تأكيد الإعادة"}
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="flex justify-between pt-2">
+                    <button
+                      type="button"
+                      disabled={dicIndex === 0}
+                      onClick={() => {
+                        setDicIndex((i) => i - 1);
+                        setDicInput("");
+                        setDicRewriteInput("");
+                      }}
+                      className="px-4 py-2 rounded-xl border border-slate-200 text-xs font-semibold disabled:opacity-40"
+                    >
+                      السابق
+                    </button>
+                    {dicIndex + 1 < dictationItems.length && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setDicIndex((i) => i + 1);
+                          setDicInput("");
+                          setDicRewriteInput("");
+                        }}
+                        className="px-4 py-2 rounded-xl bg-emerald-700 text-white text-xs font-bold"
+                      >
+                        عنصر الإملاء التالي
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* STEP 7: INTERACTIVE TWO-ROLE DIALOGUE + STORY SCENES + SPEED REPLAY */}
+          {step === 7 && (
+            <div className="space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-lg font-bold text-slate-900">
+                    {lesson.kind === "story"
+                      ? "7. حوار وتمثيل مشهد مع شخصية من القصة"
+                      : "7. الحوار التفاعلي وبناء الطلاقة"}
+                  </h3>
+                  <p className="text-xs text-slate-600">
+                    التطبيق يؤدي دوره صوتاً وكتابة، وأنت ترد صوتاً أو كتابة مع إمكانية إعادة الحوار بزمن أقل.
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="px-2.5 py-1 rounded-lg bg-slate-100 text-[#0F294A] font-mono-num text-xs font-bold flex items-center gap-1">
+                    <Clock className="w-3.5 h-3.5" />
+                    {dialogueElapsedSec} ث
                   </span>
                   <button
                     type="button"
-                    disabled={summaryGrading || summaryText.trim().length < 5}
-                    onClick={handleGradeSummary}
-                    className="min-h-[44px] px-5 py-2 rounded-xl bg-emerald-700 text-white text-sm font-semibold hover:bg-emerald-800 disabled:opacity-40 flex items-center gap-2"
-                  >
-                    <Sparkles className="w-4 h-4" />
-                    {summaryGrading ? "جاري التقييم..." : "تصحيح التلخيص"}
-                  </button>
-                </div>
-
-                {summaryResult && (
-                  <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-2.5 text-sm">
-                    <div className="flex items-center justify-between">
-                      <span className="font-bold text-[#0F294A]">نتيجة التلخيص</span>
-                      <span className="font-mono-num text-lg font-extrabold text-emerald-700">
-                        {summaryResult.score}%
-                      </span>
-                    </div>
-                    <p className="text-xs text-emerald-800">
-                      <strong>نقاط القوة:</strong> {summaryResult.strengthsAr}
-                    </p>
-                    <p className="text-xs text-slate-700">
-                      <strong>التحسين المقترح:</strong> {summaryResult.improvementsAr}
-                    </p>
-                    <p className="text-xs text-amber-900 bg-amber-50 p-2.5 rounded-lg border border-amber-200">
-                      <strong>سؤال سقراطي للتطوير:</strong> {summaryResult.socraticHintAr}
-                    </p>
-                    <div className="font-en text-xs bg-white p-2.5 rounded-lg border border-slate-200 text-slate-700">
-                      <strong>Suggested model:</strong> {summaryResult.correctedExampleEn}
-                    </div>
-                  </div>
-                )}
-              </div>
-            </div>
-          )}
-
-          {/* STEP 7: GUIDED ROLEPLAY DIALOGUE */}
-          {step === 7 && (
-            <div className="space-y-5">
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <div>
-                  <h3 className="text-lg font-bold text-slate-900">7. حوار تفاعلي من النص</h3>
-                  <p className="text-sm text-slate-600">
-                    اختر دورك وتبادل الحديث ({lesson.dialogueTargetMinutes} دقائق) مع إمكانية إخفاء جملتك لاختبار التذكر.
-                  </p>
-                </div>
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
                     onClick={() => setUserRole((r) => (r === "A" ? "B" : "A"))}
-                    className="px-3 py-1.5 rounded-lg border border-slate-200 text-xs font-semibold bg-white"
+                    className="px-2.5 py-1 rounded-lg border border-slate-200 text-xs font-semibold bg-white"
                   >
-                    دوري: الطرف {userRole}
+                    دوري: {userRole}
                   </button>
                   <button
                     type="button"
                     onClick={() => setHideMyLines((h) => !h)}
-                    className="px-3 py-1.5 rounded-lg border border-slate-200 text-xs font-semibold bg-white flex items-center gap-1.5"
+                    className="px-2.5 py-1 rounded-lg border border-slate-200 text-xs font-semibold bg-white flex items-center gap-1"
                   >
                     {hideMyLines ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}
-                    {hideMyLines ? "إظهار جملتي" : "إخفاء جملتي"}
+                    {hideMyLines ? "إظهار" : "إخفاء"}
                   </button>
                 </div>
               </div>
 
+              {/* Level-adapted mode & Helper Phrases toggles */}
+              <div className="flex flex-wrap items-center justify-between gap-2 bg-slate-50 p-2.5 rounded-xl border border-slate-200">
+                <div className="flex flex-wrap items-center gap-1">
+                  <span className="text-[11px] font-bold text-slate-600 ml-1">طريقة الرد:</span>
+                  {(
+                    [
+                      { id: "choice", label: "اختيار رد" },
+                      { id: "complete", label: "إكمال رد" },
+                      { id: "free", label: "إنشاء رد حر" },
+                    ] as const
+                  ).map((m) => (
+                    <button
+                      key={m.id}
+                      type="button"
+                      onClick={() => setDialogueMode(m.id)}
+                      className={`px-2.5 py-1 rounded-lg text-[11px] font-bold ${
+                        dialogueMode === m.id
+                          ? "bg-[#0F294A] text-white"
+                          : "bg-white text-slate-600 border border-slate-200"
+                      }`}
+                    >
+                      {m.label}
+                    </button>
+                  ))}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowHelpPhrases((v) => !v)}
+                  className="px-2.5 py-1 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 text-[11px] font-bold"
+                >
+                  {showHelpPhrases ? "إخفاء العبارات المساعدة" : "عبارات مساعدة (توضيح / موافقة / سؤال)"}
+                </button>
+              </div>
+
+              {showHelpPhrases && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 p-3 rounded-xl bg-emerald-50/50 border border-emerald-200">
+                  {HELP_PHRASES.map((hp, i) => (
+                    <button
+                      key={i}
+                      type="button"
+                      onClick={() => {
+                        setDialogueInput(hp.en);
+                        handleSpeak(hp.en);
+                      }}
+                      className="text-right p-2 rounded-lg bg-white border border-emerald-200 hover:border-emerald-500 text-xs"
+                    >
+                      <div className="font-bold text-emerald-800">{hp.tag}</div>
+                      <div className="font-en text-slate-900 font-semibold">{hp.en}</div>
+                      <div className="text-[11px] text-slate-500">{hp.ar}</div>
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              {/* Story Scene Continuation when lesson is a story */}
+              {lesson.kind === "story" && (
+                <div className="p-3.5 rounded-xl border border-indigo-200 bg-indigo-50/40 space-y-2">
+                  <div className="text-xs font-extrabold text-indigo-950">
+                    تمثيل مشهد وإكمال ما ستقوله الشخصية:
+                  </div>
+                  <p className="text-xs text-slate-700">
+                    تخيّل أنك مكان شخصية «{dialogueTurns[0]?.speakerName || "البطل"}» الآن — ماذا ستقول في الموقف التالي؟
+                  </p>
+                  <div className="flex flex-wrap gap-2">
+                    <input
+                      type="text"
+                      value={storyPredictText}
+                      onChange={(e) => setStoryPredictText(e.target.value)}
+                      placeholder="أكمل ما ستقوله الشخصية بالإنجليزية..."
+                      className="font-en flex-1 min-w-[200px] px-3 py-1.5 rounded-lg border border-indigo-200 bg-white text-xs"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const evalRes = evaluateWritingWithCategories(storyPredictText, {
+                          minWords: 3,
+                        });
+                        setStoryPredictChecked(
+                          evalRes.passed
+                            ? `ممتاز! جملتك تناسب الشخصية (${evalRes.score}%).`
+                            : `توجيه لطيف: ${evalRes.issues[0]?.detailAr || "أضف فعلاً واضحاً للجملة."}`
+                        );
+                      }}
+                      className="px-3 py-1.5 rounded-lg bg-indigo-900 text-white text-xs font-bold"
+                    >
+                      تحقق من توقعك
+                    </button>
+                  </div>
+                  {storyPredictChecked && (
+                    <div className="text-[11px] font-bold text-indigo-900">{storyPredictChecked}</div>
+                  )}
+                </div>
+              )}
+
+              {/* Dialogue Turns List */}
               <div className="space-y-2.5">
-                {lesson.dialogue.slice(0, dialogueTurnIdx + 1).map((turn, idx) => {
+                {dialogueTurns.slice(0, dialogueTurnIdx + 1).map((turn, idx) => {
                   const isMine = turn.role === userRole;
                   const scored = turnScores[idx];
                   const fb = turnFeedback[idx];
+                  const turnFunction =
+                    idx % 3 === 0 ? "سؤال وجواب" : idx % 3 === 1 ? "طلب توضيح" : "موافقة واختلاف";
+
                   return (
                     <div
                       key={turn.id}
                       className={`p-4 rounded-xl border ${
-                        isMine
-                          ? "bg-blue-50/70 border-blue-200"
-                          : "bg-white border-slate-200"
+                        isMine ? "bg-blue-50/70 border-blue-200" : "bg-white border-slate-200"
                       }`}
                     >
                       <div className="flex flex-wrap items-center justify-between gap-2 mb-1">
                         <span className="text-xs font-bold text-[#0F294A]">
-                          {turn.speakerName} ({isMine ? "دورك" : "الشريك"})
+                          {turn.speakerName} ({isMine ? "دورك" : "الشريك"}) · {turnFunction}
                         </span>
                         <div className="flex items-center gap-2">
                           {scored !== undefined && (
                             <span className="font-mono-num text-xs font-bold text-emerald-700">
-                              تطابق {scored}%
+                              دقة {scored}%
                             </span>
                           )}
                           <SpeakDualButtons text={turn.en} speedMode={speedMode} compact />
@@ -1706,12 +2730,17 @@ export const LessonPlayerModal: React.FC<LessonPlayerModalProps> = ({
                         className="font-en text-sm font-semibold text-slate-900 hover:text-[#0F294A] text-left block w-full"
                       >
                         {isMine && hideMyLines && scored === undefined
-                          ? "•••••• (حاول نطق الرد اعتماداً على المعنى العربي أدناه) ••••••"
+                          ? "•••••• (أجب اعتماداً على المعنى العربي أدناه) ••••••"
                           : turn.en}
                       </button>
                       <p className="text-xs text-slate-600 mt-1">{turn.ar}</p>
+                      {fb?.gentleTip && (
+                        <div className="mt-2 p-2 rounded-lg bg-amber-50 border border-amber-200 text-[11px] font-semibold text-amber-900">
+                          {fb.gentleTip}
+                        </div>
+                      )}
                       {fb && fb.missed.length > 0 && (
-                        <div className="text-[11px] text-rose-700 mt-1.5">
+                        <div className="text-[11px] text-rose-700 mt-1">
                           كلمات ناقصة:{" "}
                           <span className="font-en font-semibold">{fb.missed.join(", ")}</span>
                         </div>
@@ -1721,19 +2750,47 @@ export const LessonPlayerModal: React.FC<LessonPlayerModalProps> = ({
                 })}
               </div>
 
-              {lesson.dialogue[dialogueTurnIdx] && (
+              {/* Active Turn Controls OR Speed-Replay Comparison */}
+              {!dialogueCompletedRun && dialogueTurns[dialogueTurnIdx] && (
                 <div className="p-4 rounded-2xl border border-slate-200 bg-slate-50 space-y-3">
-                  {lesson.dialogue[dialogueTurnIdx].role === userRole ? (
+                  {dialogueTurns[dialogueTurnIdx].role === userRole ? (
                     <>
-                      <div className="text-xs font-semibold text-[#0F294A]">
-                        تحدث الآن بالمايك أو اكتب ردّك بنفس الدرجة التدريبية:
-                      </div>
+                      {dialogueMode === "choice" && (
+                        <div className="space-y-1.5">
+                          <div className="text-xs font-bold text-[#0F294A]">اختر الرد المناسب ثم انطقه:</div>
+                          <div className="space-y-1.5">
+                            {dialogueChoiceOptions.map((opt, oi) => (
+                              <button
+                                key={oi}
+                                type="button"
+                                onClick={() => {
+                                  setDialogueInput(opt);
+                                  handleSubmitDialogueTurn(opt);
+                                }}
+                                className="w-full text-left font-en text-xs p-2.5 rounded-xl border border-slate-300 bg-white hover:border-[#0F294A]"
+                              >
+                                {opt}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+
+                      {dialogueMode === "complete" && (
+                        <div className="text-xs text-slate-700 bg-white p-2.5 rounded-lg border border-slate-200">
+                          <span className="font-bold text-[#0F294A]">أكمل بداية الرد: </span>
+                          <span className="font-en">
+                            {dialogueTurns[dialogueTurnIdx].en.split(/\s+/).slice(0, 3).join(" ")} ...
+                          </span>
+                        </div>
+                      )}
+
                       <div className="flex flex-wrap gap-2">
                         <input
                           type="text"
                           value={dialogueInput}
                           onChange={(e) => setDialogueInput(e.target.value)}
-                          placeholder="Speak or type your turn in English..."
+                          placeholder="Speak or type your reply in English..."
                           className="font-en flex-1 min-w-[200px] px-3 py-2 rounded-xl border border-slate-300 bg-white text-sm"
                         />
                         <button
@@ -1752,30 +2809,24 @@ export const LessonPlayerModal: React.FC<LessonPlayerModalProps> = ({
                           }`}
                         >
                           <Mic className="w-4 h-4" />
-                          {isRecordingDialogue ? "جاري التسجيل..." : "نطق بالمايك"}
+                          {isRecordingDialogue ? "جاري التسجيل..." : "رد صوتي"}
                         </button>
                         <button
                           type="button"
                           onClick={() => handleSubmitDialogueTurn()}
                           className="px-4 py-2 rounded-xl bg-[#0F294A] text-white text-xs font-semibold"
                         >
-                          تقييم الرد
+                          إرسال وتقييم
                         </button>
                       </div>
-                      {speechNoticeAr && (
-                        <div className="text-[11px] text-amber-900 bg-amber-50 border border-amber-200 p-2 rounded-lg flex items-start gap-1.5">
-                          <AlertCircle className="w-3.5 h-3.5 text-amber-700 shrink-0 mt-0.5" />
-                          <span>{speechNoticeAr}</span>
-                        </div>
-                      )}
                     </>
                   ) : (
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <span className="text-xs text-slate-600">
-                        استمع لدور الشريك (US أو UK) ثم انتقل للسطر التالي.
+                        استمع لدور الشريك ثم انتقل للتبادل التالي:
                       </span>
                       <SpeakDualButtons
-                        text={lesson.dialogue[dialogueTurnIdx].en}
+                        text={dialogueTurns[dialogueTurnIdx].en}
                         speedMode={speedMode}
                         onSpeedChange={setSpeedMode}
                         showSpeedToggle
@@ -1786,18 +2837,69 @@ export const LessonPlayerModal: React.FC<LessonPlayerModalProps> = ({
                   <div className="flex justify-end">
                     <button
                       type="button"
-                      onClick={() => {
-                        if (dialogueTurnIdx + 1 < lesson.dialogue.length) {
-                          setDialogueTurnIdx((i) => i + 1);
-                        } else {
-                          setStep(8);
-                        }
-                      }}
-                      className="px-5 py-2 rounded-xl bg-emerald-700 text-white text-xs font-semibold"
+                      onClick={handleAdvanceDialogue}
+                      className="px-5 py-2 rounded-xl bg-emerald-700 text-white text-xs font-bold"
                     >
-                      {dialogueTurnIdx + 1 < lesson.dialogue.length
+                      {dialogueTurnIdx + 1 < dialogueTurns.length
                         ? "التبادل التالي"
-                        : "الانتقال للحوار الحر السقراطي"}
+                        : "إنهاء جولة الحوار"}
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {dialogueCompletedRun && (
+                <div className="p-5 rounded-2xl border border-emerald-200 bg-emerald-50/70 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h4 className="text-sm font-extrabold text-[#0F294A]">
+                      {isSpeedReplayMode
+                        ? "نتيجة الإعادة السريعة للطلاقة"
+                        : "أكملت الحوار بنجاح! تدرّب الآن على السرعة والطلاقة"}
+                    </h4>
+                    <span className="font-mono-num text-xs font-bold text-emerald-800">
+                      الزمن الحالي: {dialogueElapsedSec} ثانية
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-center">
+                    <div className="p-3 rounded-xl bg-white border border-slate-200">
+                      <div className="text-[11px] text-slate-500">الزمن الأول</div>
+                      <div className="font-mono-num text-lg font-extrabold text-[#0F294A]">
+                        {dialogueFirstSeconds ?? dialogueElapsedSec} ث
+                      </div>
+                    </div>
+                    <div className="p-3 rounded-xl bg-white border border-slate-200">
+                      <div className="text-[11px] text-slate-500">أفضل زمن</div>
+                      <div className="font-mono-num text-lg font-extrabold text-emerald-700">
+                        {dialogueBestSeconds ?? dialogueElapsedSec} ث
+                      </div>
+                    </div>
+                    <div className="p-3 rounded-xl bg-white border border-slate-200">
+                      <div className="text-[11px] text-slate-500">دقة النطق والأداء</div>
+                      <div className="font-mono-num text-lg font-extrabold text-[#0F294A]">
+                        {dialoguePct}%{" "}
+                        {isSpeedReplayMode && dialogueRun1Avg !== null
+                          ? `(الأول: ${dialogueRun1Avg}%)`
+                          : ""}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                    <button
+                      type="button"
+                      onClick={handleStartSpeedReplay}
+                      className="px-4 py-2 rounded-xl bg-[#0F294A] text-white text-xs font-bold flex items-center gap-1.5"
+                    >
+                      <RefreshCw className="w-3.5 h-3.5" />
+                      إعادة الحوار بزمن أقل
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setStep(getNextStep(7))}
+                      className="px-5 py-2 rounded-xl bg-emerald-700 text-white text-xs font-bold"
+                    >
+                      الانتقال للخطوة التالية
                     </button>
                   </div>
                 </div>
@@ -1805,125 +2907,187 @@ export const LessonPlayerModal: React.FC<LessonPlayerModalProps> = ({
             </div>
           )}
 
-          {/* STEP 8: SOCRATIC FREE DIALOGUE */}
+          {/* STEP 8: MEDIATION & MEANING TRANSFER + OPTIONAL SOCRATIC FOLLOW-UP */}
           {step === 8 && (
             <div className="space-y-4">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div>
-                  <h3 className="text-lg font-bold text-slate-900">8. حوار حر سقراطي (معلم ذكي)</h3>
-                  <p className="text-xs text-slate-600">
-                    المدرب يلمّح ويسأل ولا يعطي الإجابة مباشرة (الحد الأقصى: 5 أسئلة / 3 دقائق).
-                  </p>
-                </div>
-                <div className="flex items-center gap-3 font-mono-num text-xs font-bold">
-                  <span className="px-2.5 py-1 rounded-lg bg-slate-100 text-[#0F294A]">
-                    أسئلة: {studentChatTurns}/5
-                  </span>
-                  <span className="px-2.5 py-1 rounded-lg bg-slate-100 text-emerald-800">
-                    {Math.floor(chatSecondsLeft / 60)}:
-                    {String(chatSecondsLeft % 60).padStart(2, "0")}
-                  </span>
-                </div>
+              <div>
+                <h3 className="text-lg font-bold text-slate-900">
+                  الوساطة ونقل المعنى
+                </h3>
+                <p className="text-xs text-slate-600">
+                  {mediationTask.taskType === "story_retell"
+                    ? "انقل أحداث القصة لشخص لم يقرأها بوضوح وإيجاز."
+                    : "لخّص أو اشرح الفكرة بكلمات بسيطة أو انقل معناها بين العربية والإنجليزية."}
+                </p>
               </div>
 
-              <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4 space-y-3 max-h-[300px] overflow-y-auto">
-                {chatHistory.map((m, idx) => (
-                  <div
-                    key={idx}
-                    className={`flex flex-col ${m.sender === "student" ? "items-end" : "items-start"}`}
+              <div className="rounded-2xl border border-slate-200 bg-white p-5 space-y-4">
+                <div className="text-xs font-extrabold text-[#0F294A]">
+                  {mediationTask.promptAr}
+                </div>
+                {mediationTask.sourceTextEn && (
+                  <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 font-en text-sm text-slate-800">
+                    {mediationTask.sourceTextEn}
+                  </div>
+                )}
+
+                <textarea
+                  rows={4}
+                  value={mediationInput}
+                  onChange={(e) => setMediationInput(e.target.value)}
+                  placeholder="اكتب إجابتك بوضوح وإيجاز..."
+                  className="w-full p-3.5 rounded-xl border border-slate-300 text-sm focus:outline-none focus:border-[#0F294A]"
+                />
+
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setShowFreeChat((v) => !v)}
+                    className="text-xs font-semibold text-[#0F294A] underline"
                   >
-                    <div
-                      className={`max-w-[85%] rounded-2xl px-4 py-3 text-sm ${
-                        m.sender === "student"
-                          ? "bg-[#0F294A] text-white"
-                          : "bg-white border border-slate-200 text-slate-900"
-                      }`}
-                    >
-                      <div className="flex items-center justify-between gap-2 mb-1">
-                        <span className="text-[11px] opacity-75">
-                          {m.sender === "ai" ? "المدرب السقراطي" : "أنت"}
+                    {showFreeChat ? "إخفاء الحوار الحر الإضافي" : "توسيع: سؤال وجواب حر سريع"}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={mediationInput.trim().length < 4}
+                    onClick={handleEvaluateMediation}
+                    className="min-h-[42px] px-5 py-2 rounded-xl bg-emerald-700 text-white text-xs font-bold hover:bg-emerald-800 disabled:opacity-40 flex items-center gap-1.5"
+                  >
+                    <Sparkles className="w-4 h-4" />
+                    {mediationEval && !mediationEval.passed ? "فحص تعديلي" : "تقييم نقل المعنى"}
+                  </button>
+                </div>
+
+                {mediationEval && (
+                  <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-2.5 text-xs">
+                    <div className="flex items-center justify-between">
+                      <span className="font-bold text-[#0F294A]">
+                        {mediationEval.encouragementAr}
+                      </span>
+                      <span className="font-mono-num text-base font-extrabold text-emerald-700">
+                        {mediationEval.score}%
+                      </span>
+                    </div>
+                    {mediationEval.issues.map((iss, idx) => (
+                      <div key={idx} className={`p-2 rounded-lg border ${iss.badgeColorClass}`}>
+                        <span className="font-bold">[{iss.category}] </span>
+                        {iss.detailAr}
+                      </div>
+                    ))}
+                    {!mediationEval.passed && !mediationRevealed && (
+                      <div className="p-2.5 rounded-lg bg-amber-50 border border-amber-200 flex items-center justify-between gap-2">
+                        <span className="text-amber-950 font-semibold">
+                          {mediationAttempts < 2
+                            ? "عدّل صياغتك بنفسك أولاً قبل عرض الصياغة المقترحة."
+                            : "يمكنك الآن مقارنة صياغتك بالنموذج المقترح:"}
                         </span>
-                        {m.sender === "ai" && (
+                        {mediationAttempts >= 2 && (
                           <button
                             type="button"
-                            onClick={() => handleSpeak(m.text)}
-                            className="p-1 rounded hover:bg-slate-100 text-[#0F294A]"
-                            aria-label="نطق الرد"
+                            onClick={() => setMediationRevealed(true)}
+                            className="px-3 py-1 rounded-lg bg-amber-600 text-white font-bold"
                           >
-                            <Volume2 className="w-3.5 h-3.5" />
+                            إظهار المقترح
                           </button>
                         )}
                       </div>
-                      <p className="font-en leading-relaxed">{m.text}</p>
-                      {m.feedbackAr && (
-                        <p className="text-xs text-emerald-700 mt-1.5">{m.feedbackAr}</p>
-                      )}
-                      {m.hintAr && (
-                        <p className="text-xs text-amber-800 bg-amber-50 px-2.5 py-1.5 rounded-lg mt-1.5">
-                          تلميح: {m.hintAr}
-                        </p>
-                      )}
+                    )}
+                    {(mediationRevealed || mediationEval.passed) && (
+                      <div className="p-2.5 rounded-lg bg-white border border-emerald-200">
+                        <strong className="text-emerald-800">صياغة مقترحة: </strong>
+                        <span className="text-slate-900">{mediationTask.modelAnswer}</span>
+                      </div>
+                    )}
+                    <div className="pt-2 border-t border-slate-200 flex flex-wrap gap-2">
+                      <input
+                        type="text"
+                        value={mediationRewrite}
+                        onChange={(e) => setMediationRewrite(e.target.value)}
+                        placeholder="أعد كتابة النسخة المصححة لتثبيتها..."
+                        className="flex-1 min-w-[200px] px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-xs"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => mediationRewrite.trim() && setMediationRewriteDone(true)}
+                        className="px-3.5 py-1.5 rounded-lg bg-[#0F294A] text-white font-bold"
+                      >
+                        {mediationRewriteDone ? "تم التثبيت ✓" : "تأكيد الإعادة"}
+                      </button>
                     </div>
                   </div>
-                ))}
-                {chatLoading && (
-                  <div className="text-xs text-slate-500">يفكر المدرب السقراطي في التلميح...</div>
                 )}
               </div>
 
-              <div className="flex flex-wrap gap-2">
-                <input
-                  type="text"
-                  value={chatInput}
-                  disabled={studentChatTurns >= 5 || chatSecondsLeft <= 0 || chatLoading}
-                  onChange={(e) => setChatInput(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter") handleSendSocraticChat();
-                  }}
-                  placeholder={
-                    studentChatTurns >= 5
-                      ? "اكتملت المحادثة السقراطية (5 تبادلات)"
-                      : "Write or speak your answer in English..."
-                  }
-                  className="font-en flex-1 min-w-[200px] px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm"
-                />
-                {isSpeechRecognitionSupported() && studentChatTurns < 5 && (
-                  <button
-                    type="button"
-                    onClick={() =>
-                      startVoiceCapture(
-                        (t) => handleSendSocraticChat(t),
-                        setIsRecordingChat
-                      )
-                    }
-                    className={`min-h-[44px] px-4 rounded-xl text-white text-xs font-semibold flex items-center gap-1.5 ${
-                      isRecordingChat ? "bg-rose-600" : "bg-emerald-700"
-                    }`}
-                  >
-                    <Mic className="w-4 h-4" />
-                    {isRecordingChat ? "تحدث..." : "صوت"}
-                  </button>
-                )}
-                <button
-                  type="button"
-                  disabled={!chatInput.trim() || studentChatTurns >= 5 || chatLoading}
-                  onClick={() => handleSendSocraticChat()}
-                  className="min-h-[44px] px-5 rounded-xl bg-[#0F294A] text-white text-xs font-semibold disabled:opacity-40 flex items-center gap-1.5"
-                >
-                  <Send className="w-4 h-4" /> إرسال
-                </button>
-              </div>
+              {showFreeChat && (
+                <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4 space-y-3">
+                  <div className="flex items-center justify-between text-xs font-bold text-[#0F294A]">
+                    <span>حوار حر قصير مع المدرب ({studentChatTurns}/5)</span>
+                    <span className="font-mono-num">
+                      {Math.floor(chatSecondsLeft / 60)}:
+                      {String(chatSecondsLeft % 60).padStart(2, "0")}
+                    </span>
+                  </div>
+                  <div className="space-y-2 max-h-[200px] overflow-y-auto">
+                    {chatHistory.map((m, idx) => (
+                      <div
+                        key={idx}
+                        className={`p-3 rounded-xl text-xs ${
+                          m.sender === "student"
+                            ? "bg-[#0F294A] text-white mr-8"
+                            : "bg-white border border-slate-200 text-slate-900 ml-8"
+                        }`}
+                      >
+                        <p className="font-en">{m.text}</p>
+                        {m.feedbackAr && <p className="text-emerald-700 mt-1">{m.feedbackAr}</p>}
+                        {m.hintAr && <p className="text-amber-800 mt-1">تلميح: {m.hintAr}</p>}
+                      </div>
+                    ))}
+                  </div>
+                  <div className="flex gap-2">
+                    <input
+                      type="text"
+                      value={chatInput}
+                      disabled={studentChatTurns >= 5 || chatLoading}
+                      onChange={(e) => setChatInput(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") handleSendSocraticChat();
+                      }}
+                      placeholder="Write a short English answer..."
+                      className="font-en flex-1 px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs"
+                    />
+                    {isSpeechRecognitionSupported() && studentChatTurns < 5 && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          startVoiceCapture((t) => handleSendSocraticChat(t), setIsRecordingChat)
+                        }
+                        className={`px-3 py-2 rounded-xl text-white text-xs font-bold ${
+                          isRecordingChat ? "bg-rose-600" : "bg-emerald-700"
+                        }`}
+                      >
+                        <Mic className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      disabled={!chatInput.trim() || studentChatTurns >= 5 || chatLoading}
+                      onClick={() => handleSendSocraticChat()}
+                      className="px-4 py-2 rounded-xl bg-[#0F294A] text-white text-xs font-bold disabled:opacity-40"
+                    >
+                      <Send className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
+              )}
             </div>
           )}
 
-          {/* STEP 9: RESULTS, 80% MASTERY GATE, SRS & ARCHIVE */}
+          {/* STEP 9: RESULTS, 80% MASTERY GATE & 5-STAGE SPACED SCHEDULE */}
           {step === 9 && (
             <div className="space-y-5">
               <div
                 className={`rounded-2xl border p-6 text-center space-y-3 ${
-                  mastered
-                    ? "bg-emerald-50 border-emerald-200"
-                    : "bg-amber-50 border-amber-200"
+                  mastered ? "bg-emerald-50 border-emerald-200" : "bg-amber-50 border-amber-200"
                 }`}
               >
                 <div className="w-14 h-14 mx-auto rounded-full bg-white border border-slate-200 flex items-center justify-center">
@@ -1945,21 +3109,22 @@ export const LessonPlayerModal: React.FC<LessonPlayerModalProps> = ({
                   {isPracticeOnly
                     ? "نتيجة تدريبية — لا تغيّر درجتك المعتمدة في كشف الدرجات."
                     : mastered
-                    ? "تم حفظ تقرير الإنجاز والدرجات وتلخيصك تلقائياً في أرشيف الشهر الحالي."
-                    : `الأخطاء المسجلة (${capturedErrors.length}) أُضيفت لقائمة أخطائك للمراجعة.`}
+                    ? "تم حفظ تقرير الإنجاز والمهارات وتحديث بطاقتك الشخصية."
+                    : `الأخطاء المسجلة (${capturedErrors.length}) أُضيفت لجدول المراجعة المتباعدة بدءاً من غد.`}
                 </p>
               </div>
 
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+              <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
                 {[
                   { label: "الاختبار", val: quizPct },
                   { label: "النطق", val: pronPct },
                   { label: "الحوار", val: dialoguePct },
-                  { label: "التلخيص", val: summaryPct },
+                  { label: "الكتابة والإملاء", val: Math.round((writingPct + dictationPct) / 2) },
+                  { label: "الوساطة", val: mediationPct },
                 ].map((m) => (
                   <div
                     key={m.label}
-                    className="p-3.5 rounded-xl border border-slate-200 bg-white text-center"
+                    className="p-3 rounded-xl border border-slate-200 bg-white text-center"
                   >
                     <div className="text-xs text-slate-500">{m.label}</div>
                     <div className="font-mono-num text-xl font-bold text-[#0F294A] mt-1">
@@ -1969,28 +3134,24 @@ export const LessonPlayerModal: React.FC<LessonPlayerModalProps> = ({
                 ))}
               </div>
 
-              {/* SRS Scheduler */}
+              {/* 5-Stage Spaced Review Scheduler (1 / 3 / 7 / 14 / 30 days) */}
               <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4 space-y-3">
                 <div className="text-sm font-bold text-slate-900">
-                  جدولة المراجعة القادمة
+                  جدولة المراجعة المتباعدة (1 / 3 / 7 / 14 / 30 يوماً)
                 </div>
-                <div className="grid grid-cols-3 gap-2">
-                  {[
-                    { d: 1 as const, label: "غداً (24 ساعة)" },
-                    { d: 3 as const, label: "بعد 3 أيام" },
-                    { d: 7 as const, label: "بعد أسبوع" },
-                  ].map((opt) => (
+                <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+                  {SRS_SCHEDULE_DAYS.map((d) => (
                     <button
-                      key={opt.d}
+                      key={d}
                       type="button"
-                      onClick={() => setSrsDays(opt.d)}
-                      className={`py-2.5 px-3 rounded-xl border text-xs font-semibold transition-colors ${
-                        srsDays === opt.d
+                      onClick={() => setSrsDays(d)}
+                      className={`py-2 px-2.5 rounded-xl border text-xs font-semibold transition-colors ${
+                        srsDays === d
                           ? "bg-[#0F294A] text-white border-[#0F294A]"
                           : "bg-white text-slate-700 border-slate-200"
                       }`}
                     >
-                      {opt.label}
+                      {formatSrsIntervalAr(d)}
                     </button>
                   ))}
                 </div>
@@ -2013,7 +3174,7 @@ export const LessonPlayerModal: React.FC<LessonPlayerModalProps> = ({
                   className="min-h-[44px] px-6 py-2.5 rounded-xl bg-emerald-700 text-white text-sm font-semibold hover:bg-emerald-800 flex items-center gap-2 mr-auto"
                 >
                   <BookOpen className="w-4 h-4" />
-                  {savedCompletion ? "تم الحفظ في الأرشيف — إغلاق" : "حفظ النتيجة وأرشفتها في مجلد الشهر"}
+                  {savedCompletion ? "تم الحفظ — إغلاق" : "حفظ النتيجة وتحديث مهاراتي"}
                 </button>
               </div>
             </div>
@@ -2026,24 +3187,24 @@ export const LessonPlayerModal: React.FC<LessonPlayerModalProps> = ({
             <button
               type="button"
               disabled={step === 1 || isRemediationOnly}
-              onClick={() => setStep((s) => (s > 1 ? ((s - 1) as PlayerStep) : s))}
+              onClick={() => setStep(getPrevStep(step))}
               className="min-h-[42px] px-4 py-2 rounded-xl border border-slate-300 bg-white text-xs font-semibold text-slate-700 disabled:opacity-40 flex items-center gap-1.5"
             >
               <ArrowRight className="w-4 h-4" /> الخطوة السابقة
             </button>
 
             <div className="text-xs text-slate-500 hidden sm:block">
-              {STEP_LABELS[step]} ({step}/9)
+              {STEP_LABELS[step]} ({visibleSteps.indexOf(step) + 1}/{visibleSteps.length})
             </div>
 
             {step !== 4 && (
               <button
                 type="button"
-                onClick={() => setStep((s) => ((s + 1) as PlayerStep))}
+                onClick={() => setStep(getNextStep(step))}
                 className="min-h-[42px] px-5 py-2 rounded-xl bg-[#0F294A] text-white text-xs font-semibold hover:bg-blue-950 flex items-center gap-1.5"
               >
                 <MessageSquare className="w-4 h-4" />
-                {step === 8 ? "عرض النتيجة النهائية" : "الخطوة التالية"}
+                {getNextStep(step) === 9 ? "عرض النتيجة النهائية" : "الخطوة التالية"}
               </button>
             )}
           </div>

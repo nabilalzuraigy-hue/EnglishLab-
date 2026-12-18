@@ -1,18 +1,28 @@
-import React, { useState } from "react";
+import React, { useMemo, useState } from "react";
 import {
   AlertCircle,
+  BookmarkPlus,
   BookMarked,
   CheckCircle2,
   Mic,
   MicOff,
+  PenTool,
   Plus,
+  Volume2,
 } from "lucide-react";
 import { YEAR_LABELS } from "../data/seedData";
 import {
   AccentType,
   DictionaryMasteryStatus,
+  SrsIntervalDays,
 } from "../types/englishlab";
 import { UnifiedDictionaryWord } from "../services/contextualLearningService";
+import {
+  diagnosePhonemeAndStress,
+  evaluateWritingWithCategories,
+  formatSrsIntervalAr,
+  SRS_SCHEDULE_DAYS,
+} from "../services/learningEngineService";
 import {
   computeWordAccuracy,
   createSpeechRecognizer,
@@ -28,8 +38,10 @@ interface UnifiedWordCardProps {
   defaultAccent?: AccentType;
   compact?: boolean;
   onSaveToReview: (item: UnifiedDictionaryWord) => void;
+  onSavePhrase?: (phraseEn: string, phraseAr: string, sourceItem: UnifiedDictionaryWord) => void;
+  phraseAlreadySaved?: boolean;
   onUpdateStatus: (wordKey: string, status: DictionaryMasteryStatus) => void;
-  onMarkSrs: (wordKey: string, days: 1 | 3 | 7) => void;
+  onMarkSrs: (wordKey: string, days: SrsIntervalDays) => void;
   onRecordPronunciation?: (
     wordKey: string,
     score: number,
@@ -57,12 +69,18 @@ export const UnifiedWordCard: React.FC<UnifiedWordCardProps> = ({
   defaultAccent = "en-US",
   compact = false,
   onSaveToReview,
+  onSavePhrase,
+  phraseAlreadySaved = false,
   onUpdateStatus,
   onMarkSrs,
   onRecordPronunciation,
 }) => {
   const [speedMode, setSpeedMode] = useState<SpeechSpeedMode>("normal");
   const [practiceOpen, setPracticeOpen] = useState(false);
+  const [drillOpen, setDrillOpen] = useState(false);
+  const [phraseSavedLocal, setPhraseSavedLocal] = useState(false);
+
+  // Pronunciation & Phoneme Diagnosis state
   const [spokenInput, setSpokenInput] = useState("");
   const [recording, setRecording] = useState(false);
   const [speechErrorAr, setSpeechErrorAr] = useState<string | null>(null);
@@ -70,6 +88,42 @@ export const UnifiedWordCard: React.FC<UnifiedWordCardProps> = ({
     item.lastPronunciationScore ?? null
   );
   const [missedWords, setMissedWords] = useState<string[]>([]);
+  const [pairTarget, setPairTarget] = useState<"A" | "B">("A");
+  const [pairGuessResult, setPairGuessResult] = useState<string | null>(null);
+
+  // 2-Step Phrase Micro-Drill state
+  const [fillInput, setFillInput] = useState("");
+  const [fillChecked, setFillChecked] = useState<{ ok: boolean; msg: string } | null>(null);
+  const [sentenceInput, setSentenceInput] = useState("");
+  const [sentenceEval, setSentenceEval] = useState<ReturnType<typeof evaluateWritingWithCategories> | null>(null);
+  const [sentenceSelfTried, setSentenceSelfTried] = useState(false);
+
+  const readyPhraseEn = item.readyPhraseEn || item.collocationEn;
+  const readyPhraseAr = item.readyPhraseAr || item.collocationAr;
+
+  const phonemeDiag = useMemo(
+    () => diagnosePhonemeAndStress(item.word, spokenInput),
+    [item.word, spokenInput]
+  );
+
+  // Build fill-in-the-blank prompt from collocation or ready phrase
+  const phraseWords = useMemo(() => readyPhraseEn.split(/\s+/).filter(Boolean), [readyPhraseEn]);
+  const blankTarget = useMemo(() => {
+    const match = phraseWords.find((w) =>
+      w.toLowerCase().replace(/[^a-z]/g, "") === item.word.toLowerCase().replace(/[^a-z]/g, "")
+    );
+    return (match || phraseWords[Math.min(1, phraseWords.length - 1)] || item.word).replace(
+      /[.,!?;:"]/g,
+      ""
+    );
+  }, [phraseWords, item.word]);
+
+  const phraseWithBlank = useMemo(() => {
+    const rx = new RegExp(`\\b${blankTarget.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`, "i");
+    return rx.test(readyPhraseEn)
+      ? readyPhraseEn.replace(rx, "______")
+      : `______ ${readyPhraseEn}`;
+  }, [readyPhraseEn, blankTarget]);
 
   const handleListenAndSpeak = () => {
     setPracticeOpen(true);
@@ -113,6 +167,57 @@ export const UnifiedWordCard: React.FC<UnifiedWordCardProps> = ({
     rec?.start();
   };
 
+  const handlePlayMinimalPairQuiz = () => {
+    const pick: "A" | "B" = Math.random() < 0.5 ? "A" : "B";
+    setPairTarget(pick);
+    setPairGuessResult(null);
+    const wordToPlay = pick === "A" ? phonemeDiag.minimalPair.wordA : phonemeDiag.minimalPair.wordB;
+    speakEnglish(wordToPlay, defaultAccent, 0.85);
+  };
+
+  const handleAnswerMinimalPair = (choice: "A" | "B") => {
+    const chosenWord = choice === "A" ? phonemeDiag.minimalPair.wordA : phonemeDiag.minimalPair.wordB;
+    const targetWord = pairTarget === "A" ? phonemeDiag.minimalPair.wordA : phonemeDiag.minimalPair.wordB;
+    if (choice === pairTarget) {
+      setPairGuessResult(`أحسنت! الكلمة كانت "${targetWord}" — تمييزك الصوتي دقيق.`);
+    } else {
+      setPairGuessResult(`حاول ثانية: نطقنا "${targetWord}" وليس "${chosenWord}". استمع للفارق وأعد المحاولة.`);
+    }
+  };
+
+  const handleCheckFill = () => {
+    const cleaned = fillInput.trim().toLowerCase().replace(/[^a-z'-]/g, "");
+    const targetClean = blankTarget.toLowerCase().replace(/[^a-z'-]/g, "");
+    if (cleaned === targetClean) {
+      setFillChecked({ ok: true, msg: "صحيح! الآن انتقل للخطوة 2 واكتب جملة من إنشائك." });
+    } else {
+      setFillChecked({
+        ok: false,
+        msg: `ليست دقيقة — راجع المعنى (${item.arabicMeaning}) وحاول إكمال الفراغ بنفسك.`,
+      });
+    }
+  };
+
+  const handleCheckSentenceDrill = () => {
+    const res = evaluateWritingWithCategories(sentenceInput, {
+      keywords: [item.word],
+      minWords: 4,
+    });
+    if (sentenceEval && !sentenceEval.passed) {
+      setSentenceSelfTried(true);
+    }
+    setSentenceEval(res);
+  };
+
+  const handleSavePhraseClick = () => {
+    if (onSavePhrase) {
+      onSavePhrase(readyPhraseEn, readyPhraseAr, item);
+      setPhraseSavedLocal(true);
+    }
+  };
+
+  const isPhraseSaved = phraseAlreadySaved || phraseSavedLocal || item.entryKind === "phrase";
+
   return (
     <article
       className={`rounded-2xl border border-slate-200 bg-white flex flex-col justify-between gap-3.5 ${
@@ -134,12 +239,12 @@ export const UnifiedWordCard: React.FC<UnifiedWordCardProps> = ({
               >
                 {item.word}
               </button>
-              <span className="font-en text-xs text-slate-500">{item.ipa}</span>
+              {item.ipa && <span className="font-en text-xs text-slate-500">{item.ipa}</span>}
               <span className="text-xs text-slate-400" aria-hidden="true">
                 ·
               </span>
               <span className="font-en text-xs text-slate-500">
-                {item.partOfSpeech}
+                {item.entryKind === "phrase" ? "عبارة جاهزة" : item.partOfSpeech}
               </span>
             </div>
             <div className="text-base font-bold text-emerald-800 mt-0.5">
@@ -156,7 +261,7 @@ export const UnifiedWordCard: React.FC<UnifiedWordCardProps> = ({
           />
         </div>
 
-        {/* Metadata line (No pills - clean typographic separator) */}
+        {/* Metadata line */}
         <div className="text-[11px] text-slate-500 flex flex-wrap items-center gap-1.5">
           <span className="font-semibold text-[#0F294A]">{YEAR_LABELS[item.year]}</span>
           <span aria-hidden="true">·</span>
@@ -173,7 +278,7 @@ export const UnifiedWordCard: React.FC<UnifiedWordCardProps> = ({
           )}
         </div>
 
-        {/* Ready Phrase (Clickable + US/UK) */}
+        {/* Deep Vocabulary Block 1: What usually goes with it (Collocation) */}
         <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 flex flex-wrap items-center justify-between gap-2">
           <button
             type="button"
@@ -181,10 +286,10 @@ export const UnifiedWordCard: React.FC<UnifiedWordCardProps> = ({
               speakEnglish(item.collocationEn, defaultAccent, speechRateFromMode(speedMode))
             }
             className="min-w-0 text-right flex-1"
-            title="اضغط لسماع العبارة"
+            title="اضغط لسماع ما يصاحب الكلمة"
           >
             <div className="text-[11px] font-bold text-[#0F294A]">
-              عبارة جاهزة للاستخدام
+              ما يصاحبها عادة من كلمات
             </div>
             <div className="font-en text-sm font-semibold text-slate-900 hover:text-emerald-700">
               {item.collocationEn}
@@ -194,13 +299,151 @@ export const UnifiedWordCard: React.FC<UnifiedWordCardProps> = ({
           <SpeakDualButtons text={item.collocationEn} speedMode={speedMode} compact />
         </div>
 
-        {/* Original Examples & Aggregated Sources (Clickable Sentence + US/UK) */}
+        {/* Deep Vocabulary Block 2: Complete Ready Phrase + Save Phrase to كلماتي */}
+        {item.entryKind !== "phrase" && (
+          <div className="rounded-xl border border-emerald-200 bg-emerald-50/50 p-3 space-y-2">
+            <div className="flex flex-wrap items-start justify-between gap-2">
+              <button
+                type="button"
+                onClick={() =>
+                  speakEnglish(readyPhraseEn, defaultAccent, speechRateFromMode(speedMode))
+                }
+                className="min-w-0 text-right flex-1"
+              >
+                <div className="text-[11px] font-bold text-emerald-900">
+                  عبارة جاهزة كاملة للحفظ والاستخدام
+                </div>
+                <div className="font-en text-sm font-semibold text-[#0F294A]">
+                  {readyPhraseEn}
+                </div>
+                <div className="text-xs text-slate-700">{readyPhraseAr}</div>
+              </button>
+              <SpeakDualButtons text={readyPhraseEn} speedMode={speedMode} compact />
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+              {onSavePhrase && (
+                isPhraseSaved ? (
+                  <span className="text-[11px] font-semibold text-emerald-800 flex items-center gap-1">
+                    <CheckCircle2 className="w-3.5 h-3.5" />
+                    العبارة محفوظة في كلماتي
+                  </span>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={handleSavePhraseClick}
+                    className="px-2.5 py-1.5 rounded-lg border border-emerald-300 bg-white hover:bg-emerald-50 text-emerald-800 text-[11px] font-bold flex items-center gap-1"
+                  >
+                    <BookmarkPlus className="w-3.5 h-3.5" />
+                    حفظ العبارة في كلماتي
+                  </button>
+                )
+              )}
+
+              <button
+                type="button"
+                onClick={() => setDrillOpen((v) => !v)}
+                className="px-2.5 py-1.5 rounded-lg bg-[#0F294A] text-white text-[11px] font-bold flex items-center gap-1"
+              >
+                <PenTool className="w-3 h-3" />
+                {drillOpen ? "إخفاء التدريب" : "تدريب قصير (خطوتان)"}
+              </button>
+            </div>
+
+            {drillOpen && (
+              <div className="mt-2 p-2.5 rounded-xl bg-white border border-emerald-200 space-y-2.5">
+                <div className="space-y-1.5">
+                  <div className="text-[11px] font-bold text-[#0F294A]">
+                    1) أكمل العبارة الجاهزة:
+                  </div>
+                  <div className="font-en text-xs text-slate-800 bg-slate-50 p-2 rounded-lg">
+                    {phraseWithBlank}
+                  </div>
+                  <div className="flex gap-1.5">
+                    <input
+                      type="text"
+                      value={fillInput}
+                      onChange={(e) => setFillInput(e.target.value)}
+                      placeholder="اكتب الكلمة الناقصة..."
+                      className="font-en flex-1 px-2.5 py-1.5 rounded-lg border border-slate-300 text-xs"
+                    />
+                    <button
+                      type="button"
+                      onClick={handleCheckFill}
+                      className="px-3 py-1.5 rounded-lg bg-emerald-700 text-white text-[11px] font-bold"
+                    >
+                      تحقق
+                    </button>
+                  </div>
+                  {fillChecked && (
+                    <div
+                      className={`text-[11px] font-semibold ${
+                        fillChecked.ok ? "text-emerald-700" : "text-amber-800"
+                      }`}
+                    >
+                      {fillChecked.msg}
+                    </div>
+                  )}
+                </div>
+
+                <div className="space-y-1.5 pt-2 border-t border-slate-100">
+                  <div className="text-[11px] font-bold text-[#0F294A]">
+                    2) وظّف «<span className="font-en">{item.word}</span>» في جملة قصيرة من عندك:
+                  </div>
+                  <div className="flex gap-1.5">
+                    <input
+                      type="text"
+                      value={sentenceInput}
+                      onChange={(e) => setSentenceInput(e.target.value)}
+                      placeholder={`Write a short sentence with "${item.word}"...`}
+                      className="font-en flex-1 px-2.5 py-1.5 rounded-lg border border-slate-300 text-xs"
+                    />
+                    <button
+                      type="button"
+                      onClick={handleCheckSentenceDrill}
+                      className="px-3 py-1.5 rounded-lg bg-[#0F294A] text-white text-[11px] font-bold"
+                    >
+                      {sentenceEval && !sentenceEval.passed ? "أعد الفحص" : "فحص الجملة"}
+                    </button>
+                  </div>
+                  {sentenceEval && (
+                    <div className="space-y-1.5 text-[11px]">
+                      <div
+                        className={`font-bold ${
+                          sentenceEval.passed ? "text-emerald-700" : "text-amber-800"
+                        }`}
+                      >
+                        {sentenceEval.encouragementAr} ({sentenceEval.score}%)
+                      </div>
+                      {sentenceEval.issues.map((iss, idx) => (
+                        <div
+                          key={idx}
+                          className={`p-1.5 rounded border text-[11px] ${iss.badgeColorClass}`}
+                        >
+                          <span className="font-bold">[{iss.category}]</span> {iss.detailAr}
+                        </div>
+                      ))}
+                      {!sentenceEval.passed && sentenceSelfTried && (
+                        <div className="p-2 rounded bg-slate-50 border border-slate-200 text-slate-700">
+                          <span className="font-bold">مثال مقترح:</span>{" "}
+                          <span className="font-en">{readyPhraseEn}</span>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Original Examples & Aggregated Sources */}
         <div className="space-y-1.5">
           <div className="text-[11px] font-bold text-slate-600">
             المثال الأصلي والمصدر ({item.sources.length}{" "}
             {item.sources.length === 1 ? "مصدر" : "مصادر"} — اضغط الجملة لنطقها):
           </div>
-          <div className="space-y-1.5 max-h-44 overflow-y-auto">
+          <div className="space-y-1.5 max-h-40 overflow-y-auto">
             {item.sources.map((src, idx) => {
               const exText = src.example || item.primaryExample;
               return (
@@ -282,15 +525,16 @@ export const UnifiedWordCard: React.FC<UnifiedWordCardProps> = ({
           </div>
         </div>
 
-        {/* SRS Interval Buttons when saved */}
+        {/* 5-Stage Spaced Review Interval Buttons (1/3/7/14/30) */}
         {item.savedByStudent && (
           <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500">
             <span className="flex items-center gap-1">
               <BookMarked className="w-3.5 h-3.5 text-emerald-700" />
-              المراجعة القادمة: <span className="font-mono-num">{item.nextReviewDate}</span>
+              المراجعة القادمة: <span className="font-mono-num">{item.nextReviewDate}</span> (
+              {formatSrsIntervalAr(item.srsIntervalDays)})
             </span>
-            <div className="flex items-center gap-1">
-              {([1, 3, 7] as const).map((days) => (
+            <div className="flex flex-wrap items-center gap-1">
+              {SRS_SCHEDULE_DAYS.map((days) => (
                 <button
                   key={days}
                   type="button"
@@ -301,20 +545,27 @@ export const UnifiedWordCard: React.FC<UnifiedWordCardProps> = ({
                       : "bg-white text-slate-600 border-slate-200 hover:bg-slate-50"
                   }`}
                 >
-                  {days === 1 ? "غداً" : days === 3 ? "3 أيام" : "أسبوع"}
+                  {days === 1
+                    ? "يوم"
+                    : days === 3
+                    ? "3 أيام"
+                    : days === 7
+                    ? "أسبوع"
+                    : days === 14
+                    ? "أسبوعان"
+                    : "شهر"}
                 </button>
               ))}
             </div>
           </div>
         )}
 
-        {/* Inline Listen & Speak Pronunciation Check */}
+        {/* Inline Listen & Speak Pronunciation Check + Phoneme & Stress Coaching */}
         {practiceOpen && (
-          <div className="p-3 rounded-xl border border-slate-200 bg-slate-50 space-y-2">
+          <div className="p-3 rounded-xl border border-slate-200 bg-slate-50 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
               <span className="font-bold text-[#0F294A]">
-                تدرّب على نطق «<span className="font-en">{item.word}</span>» أو «
-                <span className="font-en">{item.collocationEn}</span>»
+                تدرّب على نطق «<span className="font-en">{item.word}</span>»
               </span>
               <button
                 type="button"
@@ -323,6 +574,21 @@ export const UnifiedWordCard: React.FC<UnifiedWordCardProps> = ({
               >
                 إغلاق
               </button>
+            </div>
+
+            {/* Word Stress & Exact Phoneme Guide */}
+            <div className="p-2.5 rounded-lg bg-white border border-slate-200 space-y-1.5 text-[11px]">
+              <div className="flex flex-wrap items-center justify-between gap-1">
+                <span className="font-bold text-[#0F294A]">موضع النبر الصوتي:</span>
+                <span className="font-en font-extrabold text-emerald-800">
+                  {phonemeDiag.stressedDisplay}
+                </span>
+              </div>
+              <div className="text-slate-600">{phonemeDiag.stressTipAr}</div>
+              <div className="pt-1 border-t border-slate-100">
+                <span className="font-bold text-indigo-800">{phonemeDiag.focusSoundLabel}: </span>
+                <span className="text-slate-700">{phonemeDiag.soundErrorTipAr}</span>
+              </div>
             </div>
 
             <div className="flex flex-wrap gap-2">
@@ -348,7 +614,7 @@ export const UnifiedWordCard: React.FC<UnifiedWordCardProps> = ({
                 onClick={() => evaluateSpeech(spokenInput)}
                 className="px-3 py-1.5 rounded-lg bg-[#0F294A] text-white text-xs font-semibold"
               >
-                فحص (أو بالكتابة)
+                فحص النطق
               </button>
             </div>
 
@@ -363,20 +629,72 @@ export const UnifiedWordCard: React.FC<UnifiedWordCardProps> = ({
               <div className="text-xs font-semibold text-emerald-800 space-y-1">
                 <div>
                   دقة نطقك: <span className="font-mono-num">{pronScore}%</span>{" "}
-                  {pronScore >= 80 ? "— نطق ممتاز!" : "— استمع ثانية وكرّر بوضوح."}
+                  {pronScore >= 80 ? "— نطق ممتاز!" : "— راجع الصوت المحدد أعلاه وكرّر بوضوح."}
                 </div>
                 {missedWords.length > 0 && (
                   <div className="text-[11px] text-rose-700">
-                    كلمات ناقصة/تحتاج وضوحاً:{" "}
+                    أجزاء تحتاج وضوحاً:{" "}
                     <span className="font-en font-bold">{missedWords.join(", ")}</span>
                   </div>
                 )}
               </div>
             )}
+
+            {/* Minimal Pair Sound Contrast Training */}
+            <div className="p-2.5 rounded-lg bg-emerald-50/70 border border-emerald-200 space-y-2 text-[11px]">
+              <div className="font-bold text-emerald-950">
+                تدريب الفارق الصوتي (كلمتان متشابهتان تختلفان بصوت واحد):
+              </div>
+              <div className="text-slate-700">{phonemeDiag.minimalPair.diffAr}</div>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => speakEnglish(phonemeDiag.minimalPair.wordA, defaultAccent, 0.85)}
+                  className="px-2.5 py-1 rounded-lg bg-white border border-emerald-300 font-en font-bold text-[#0F294A] flex items-center gap-1"
+                >
+                  <Volume2 className="w-3 h-3 text-emerald-700" />
+                  {phonemeDiag.minimalPair.wordA}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => speakEnglish(phonemeDiag.minimalPair.wordB, defaultAccent, 0.85)}
+                  className="px-2.5 py-1 rounded-lg bg-white border border-emerald-300 font-en font-bold text-[#0F294A] flex items-center gap-1"
+                >
+                  <Volume2 className="w-3 h-3 text-emerald-700" />
+                  {phonemeDiag.minimalPair.wordB}
+                </button>
+                <button
+                  type="button"
+                  onClick={handlePlayMinimalPairQuiz}
+                  className="px-2.5 py-1 rounded-lg bg-[#0F294A] text-white font-bold"
+                >
+                  اختبر أذنك
+                </button>
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="text-slate-600">أي كلمة سمعت؟</span>
+                <button
+                  type="button"
+                  onClick={() => handleAnswerMinimalPair("A")}
+                  className="px-2 py-0.5 rounded bg-white border border-slate-300 font-en font-bold"
+                >
+                  {phonemeDiag.minimalPair.wordA}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleAnswerMinimalPair("B")}
+                  className="px-2 py-0.5 rounded bg-white border border-slate-300 font-en font-bold"
+                >
+                  {phonemeDiag.minimalPair.wordB}
+                </button>
+              </div>
+              {pairGuessResult && (
+                <div className="font-semibold text-emerald-900">{pairGuessResult}</div>
+              )}
+            </div>
           </div>
         )}
       </div>
     </article>
   );
 };
-

@@ -46,6 +46,12 @@ import { exportFullExcelBackup } from "../services/excelExportService";
 import { FirebaseRuntimeStatus } from "../services/firebaseService";
 import { PWAInstallButton } from "./PWAInstallButton";
 import { SpeechSpeedMode } from "../services/speechService";
+import {
+  computeProfileFromCohortSummary,
+  defaultActivityConfig,
+  scoreToLevelLabelAr,
+  SEVEN_SKILL_META,
+} from "../services/learningEngineService";
 
 export type StaffTab = "my_subject" | "converter" | "analytics" | "manage" | "archive" | "account";
 
@@ -149,6 +155,7 @@ export const StaffViews: React.FC<StaffViewsProps> = ({
   const [editLessonTitleAr, setEditLessonTitleAr] = useState("");
   const [editLessonPassage, setEditLessonPassage] = useState("");
   const [editLessonAttempts, setEditLessonAttempts] = useState<number>(2);
+  const [expandedStudentSkillCode, setExpandedStudentSkillCode] = useState<string | null>(null);
 
   // Filters
   const [filterYear, setFilterYear] = useState<string>("all");
@@ -704,54 +711,88 @@ export const StaffViews: React.FC<StaffViewsProps> = ({
                                       </div>
                                     </div>
 
-                                    {isEditingThis && onUpdateLesson && (
-                                      <div className="p-3 rounded-xl bg-white border border-slate-200 space-y-2.5">
-                                        <input
-                                          type="text"
-                                          value={editLessonTitleAr}
-                                          onChange={(e) => setEditLessonTitleAr(e.target.value)}
-                                          placeholder="عنوان الدرس بالعربية"
-                                          className="w-full p-2 rounded-lg border border-slate-300 text-xs font-bold"
-                                        />
-                                        <textarea
-                                          rows={3}
-                                          value={editLessonPassage}
-                                          onChange={(e) => setEditLessonPassage(e.target.value)}
-                                          className="w-full p-2 rounded-lg border border-slate-300 font-en text-xs"
-                                          dir="ltr"
-                                        />
-                                        <div className="flex flex-wrap items-center justify-between gap-2">
-                                          <select
-                                            value={editLessonAttempts}
-                                            onChange={(e) =>
-                                              setEditLessonAttempts(Number(e.target.value))
-                                            }
-                                            className="px-2.5 py-1.5 rounded-lg border border-slate-300 text-xs"
-                                          >
-                                            <option value={1}>محاولة واحدة معتمدة</option>
-                                            <option value={2}>محاولتان معتمدتان</option>
-                                            <option value={3}>3 محاولات معتمدة</option>
-                                            <option value={0}>تدريب مفتوح</option>
-                                          </select>
-                                          <button
-                                            type="button"
-                                            onClick={() => {
-                                              onUpdateLesson({
-                                                ...les,
-                                                titleAr: editLessonTitleAr.trim() || les.titleAr,
-                                                listeningPassage:
-                                                  editLessonPassage.trim() || les.listeningPassage,
-                                                maxQuizAttempts: editLessonAttempts,
-                                              });
-                                              setEditingLessonId(null);
-                                            }}
-                                            className="px-4 py-1.5 rounded-lg bg-emerald-700 text-white font-bold"
-                                          >
-                                            حفظ التعديلات
-                                          </button>
+                                    {isEditingThis && onUpdateLesson && (() => {
+                                      const cfg = defaultActivityConfig(les);
+                                      return (
+                                        <div className="p-3 rounded-xl bg-white border border-slate-200 space-y-2.5">
+                                          <input
+                                            type="text"
+                                            value={editLessonTitleAr}
+                                            onChange={(e) => setEditLessonTitleAr(e.target.value)}
+                                            placeholder="عنوان الدرس بالعربية"
+                                            className="w-full p-2 rounded-lg border border-slate-300 text-xs font-bold"
+                                          />
+                                          <textarea
+                                            rows={3}
+                                            value={editLessonPassage}
+                                            onChange={(e) => setEditLessonPassage(e.target.value)}
+                                            className="w-full p-2 rounded-lg border border-slate-300 font-en text-xs"
+                                            dir="ltr"
+                                          />
+                                          <div className="p-2.5 rounded-lg bg-slate-50 border border-slate-200 space-y-2">
+                                            <div className="text-[11px] font-bold text-[#0F294A]">
+                                              ضبط الأنشطة التوليدية للطالب:
+                                            </div>
+                                            <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+                                              {[
+                                                { k: "enableGraduatedWriting" as const, l: "الكتابة المتدرجة" },
+                                                { k: "enableDictation" as const, l: "الإملاء المسموع" },
+                                                { k: "enableInteractiveDialogue" as const, l: "الحوار التفاعلي" },
+                                                { k: "enableMediation" as const, l: "الوساطة" },
+                                              ].map((it) => (
+                                                <button
+                                                  key={it.k}
+                                                  type="button"
+                                                  onClick={() =>
+                                                    onUpdateLesson({
+                                                      ...les,
+                                                      activityConfig: { ...cfg, [it.k]: !cfg[it.k] },
+                                                    })
+                                                  }
+                                                  className={`px-2 py-1.5 rounded-lg border text-[11px] font-bold ${
+                                                    cfg[it.k]
+                                                      ? "bg-emerald-50 border-emerald-300 text-emerald-900"
+                                                      : "bg-white border-slate-200 text-slate-500"
+                                                  }`}
+                                                >
+                                                  {it.l}: {cfg[it.k] ? "مفعّل" : "مطفأ"}
+                                                </button>
+                                              ))}
+                                            </div>
+                                          </div>
+                                          <div className="flex flex-wrap items-center justify-between gap-2">
+                                            <select
+                                              value={editLessonAttempts}
+                                              onChange={(e) =>
+                                                setEditLessonAttempts(Number(e.target.value))
+                                              }
+                                              className="px-2.5 py-1.5 rounded-lg border border-slate-300 text-xs"
+                                            >
+                                              <option value={1}>محاولة واحدة معتمدة</option>
+                                              <option value={2}>محاولتان معتمدتان</option>
+                                              <option value={3}>3 محاولات معتمدة</option>
+                                              <option value={0}>تدريب مفتوح</option>
+                                            </select>
+                                            <button
+                                              type="button"
+                                              onClick={() => {
+                                                onUpdateLesson({
+                                                  ...les,
+                                                  titleAr: editLessonTitleAr.trim() || les.titleAr,
+                                                  listeningPassage:
+                                                    editLessonPassage.trim() || les.listeningPassage,
+                                                  maxQuizAttempts: editLessonAttempts,
+                                                });
+                                                setEditingLessonId(null);
+                                              }}
+                                              className="px-4 py-1.5 rounded-lg bg-emerald-700 text-white font-bold"
+                                            >
+                                              حفظ التعديلات
+                                            </button>
+                                          </div>
                                         </div>
-                                      </div>
-                                    )}
+                                      );
+                                    })()}
                                   </div>
                                 );
                               })}
@@ -848,38 +889,67 @@ export const StaffViews: React.FC<StaffViewsProps> = ({
                                       </div>
                                     </div>
 
-                                    {isEditingStory && onUpdateLesson && (
-                                      <div className="p-3 rounded-xl bg-white border border-slate-200 space-y-2">
-                                        <input
-                                          type="text"
-                                          value={editLessonTitleAr}
-                                          onChange={(e) => setEditLessonTitleAr(e.target.value)}
-                                          className="w-full p-2 rounded-lg border border-slate-300 text-xs font-bold"
-                                        />
-                                        <textarea
-                                          rows={3}
-                                          value={editLessonPassage}
-                                          onChange={(e) => setEditLessonPassage(e.target.value)}
-                                          className="w-full p-2 rounded-lg border border-slate-300 font-en text-xs"
-                                          dir="ltr"
-                                        />
-                                        <button
-                                          type="button"
-                                          onClick={() => {
-                                            onUpdateLesson({
-                                              ...st,
-                                              titleAr: editLessonTitleAr.trim() || st.titleAr,
-                                              listeningPassage:
-                                                editLessonPassage.trim() || st.listeningPassage,
-                                            });
-                                            setEditingLessonId(null);
-                                          }}
-                                          className="px-4 py-1.5 rounded-lg bg-emerald-700 text-white font-bold"
-                                        >
-                                          حفظ القصة
-                                        </button>
-                                      </div>
-                                    )}
+                                    {isEditingStory && onUpdateLesson && (() => {
+                                      const cfg = defaultActivityConfig(st);
+                                      return (
+                                        <div className="p-3 rounded-xl bg-white border border-slate-200 space-y-2">
+                                          <input
+                                            type="text"
+                                            value={editLessonTitleAr}
+                                            onChange={(e) => setEditLessonTitleAr(e.target.value)}
+                                            className="w-full p-2 rounded-lg border border-slate-300 text-xs font-bold"
+                                          />
+                                          <textarea
+                                            rows={3}
+                                            value={editLessonPassage}
+                                            onChange={(e) => setEditLessonPassage(e.target.value)}
+                                            className="w-full p-2 rounded-lg border border-slate-300 font-en text-xs"
+                                            dir="ltr"
+                                          />
+                                          <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+                                            {[
+                                              { k: "enableGraduatedWriting" as const, l: "الكتابة" },
+                                              { k: "enableDictation" as const, l: "الإملاء" },
+                                              { k: "enableInteractiveDialogue" as const, l: "تمثيل القصة" },
+                                              { k: "enableMediation" as const, l: "نقل القصة" },
+                                            ].map((it) => (
+                                              <button
+                                                key={it.k}
+                                                type="button"
+                                                onClick={() =>
+                                                  onUpdateLesson({
+                                                    ...st,
+                                                    activityConfig: { ...cfg, [it.k]: !cfg[it.k] },
+                                                  })
+                                                }
+                                                className={`px-2 py-1.5 rounded-lg border text-[11px] font-bold ${
+                                                  cfg[it.k]
+                                                    ? "bg-emerald-50 border-emerald-300 text-emerald-900"
+                                                    : "bg-white border-slate-200 text-slate-500"
+                                                }`}
+                                              >
+                                                {it.l}: {cfg[it.k] ? "مفعّل" : "مطفأ"}
+                                              </button>
+                                            ))}
+                                          </div>
+                                          <button
+                                            type="button"
+                                            onClick={() => {
+                                              onUpdateLesson({
+                                                ...st,
+                                                titleAr: editLessonTitleAr.trim() || st.titleAr,
+                                                listeningPassage:
+                                                  editLessonPassage.trim() || st.listeningPassage,
+                                              });
+                                              setEditingLessonId(null);
+                                            }}
+                                            className="px-4 py-1.5 rounded-lg bg-emerald-700 text-white font-bold"
+                                          >
+                                            حفظ القصة
+                                          </button>
+                                        </div>
+                                      );
+                                    })()}
                                   </div>
                                 );
                               })}
@@ -1089,53 +1159,74 @@ export const StaffViews: React.FC<StaffViewsProps> = ({
 
               {/* Mobile View: Card layout strictly inside 390px viewport (NO horizontal scroll) */}
               <div className="block sm:hidden space-y-3">
-                {visibleCohort.map((st) => (
-                  <div
-                    key={st.code}
-                    className="p-4 rounded-xl border border-slate-200 bg-slate-50/70 space-y-2.5 text-right"
-                  >
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="min-w-0">
-                        <div className="text-sm font-bold text-slate-900 truncate">{st.nameAr}</div>
-                        <div className="text-[11px] text-slate-500 mt-0.5">
-                          {YEAR_LABELS[st.year]} · {SEMESTER_LABELS[st.semester]}
+                {visibleCohort.map((st) => {
+                  const prof =
+                    state.studentProfiles?.[st.code] || computeProfileFromCohortSummary(st);
+                  return (
+                    <div
+                      key={st.code}
+                      className="p-4 rounded-xl border border-slate-200 bg-slate-50/70 space-y-2.5 text-right"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="text-sm font-bold text-slate-900 truncate">{st.nameAr}</div>
+                          <div className="text-[11px] text-slate-500 mt-0.5">
+                            {YEAR_LABELS[st.year]} · {SEMESTER_LABELS[st.semester]}
+                          </div>
+                        </div>
+                        <span className="px-2 py-0.5 rounded-md bg-[#0F294A] text-white text-[10px] font-bold shrink-0">
+                          {CEFR_ARABIC_NAMES[st.cefr]}
+                        </span>
+                      </div>
+
+                      <div className="flex items-center justify-between text-xs text-slate-600">
+                        <span className="font-semibold">مستوى الإتقان: {st.masteryCount} وحدات</span>
+                        <span className="font-bold text-emerald-800 font-mono-num">
+                          الإكمال: {st.completionPct}%
+                        </span>
+                      </div>
+
+                      {/* 7-Skill Card for Doctor */}
+                      <div className="pt-2 border-t border-slate-200 space-y-1.5">
+                        <div className="text-[11px] font-bold text-[#0F294A]">
+                          بطاقة المهارات السبع واتجاه التقدم:
+                        </div>
+                        <div className="grid grid-cols-2 gap-1.5 text-[10px]">
+                          {SEVEN_SKILL_META.map((m) => {
+                            const snap = prof.skills[m.key];
+                            const trendMark =
+                              snap.trend === "up"
+                                ? "↑ صعوداً"
+                                : snap.trend === "down"
+                                ? "↓ تراجع"
+                                : "→ ثابت";
+                            const trendColor =
+                              snap.trend === "up"
+                                ? "text-emerald-700"
+                                : snap.trend === "down"
+                                ? "text-rose-700"
+                                : "text-slate-500";
+                            return (
+                              <div
+                                key={m.key}
+                                className="p-2 rounded-lg bg-white border border-slate-200 flex items-center justify-between gap-1"
+                              >
+                                <span className="font-bold text-slate-700">{m.labelAr}</span>
+                                <span className="font-mono-num font-bold text-[#0F294A]">
+                                  {snap.score}%{" "}
+                                  <span className={`font-sans ${trendColor}`}>{trendMark}</span>
+                                </span>
+                              </div>
+                            );
+                          })}
                         </div>
                       </div>
-                      <span className="px-2 py-0.5 rounded-md bg-[#0F294A] text-white text-[10px] font-bold shrink-0">
-                        {CEFR_ARABIC_NAMES[st.cefr]}
-                      </span>
                     </div>
-
-                    <div className="flex items-center justify-between text-xs text-slate-600">
-                      <span className="font-semibold">مستوى الإتقان: {st.masteryCount} وحدات</span>
-                      <span className="font-bold text-emerald-800 font-mono-num">
-                        الإكمال: {st.completionPct}%
-                      </span>
-                    </div>
-
-                    <div className="grid grid-cols-4 gap-1.5 pt-2 border-t border-slate-200 text-center text-[10px]">
-                      <div className="p-1.5 rounded-lg bg-white border border-slate-200">
-                        <div className="text-slate-400">الدرجة</div>
-                        <div className="font-bold text-slate-800 font-mono-num">{st.avgScore}%</div>
-                      </div>
-                      <div className="p-1.5 rounded-lg bg-white border border-slate-200">
-                        <div className="text-slate-400">النطق</div>
-                        <div className="font-bold text-slate-800 font-mono-num">{st.avgPronunciation}%</div>
-                      </div>
-                      <div className="p-1.5 rounded-lg bg-white border border-slate-200">
-                        <div className="text-slate-400">الحوار</div>
-                        <div className="font-bold text-slate-800 font-mono-num">{st.avgDialogue}%</div>
-                      </div>
-                      <div className="p-1.5 rounded-lg bg-white border border-slate-200">
-                        <div className="text-slate-400">التلخيص</div>
-                        <div className="font-bold text-slate-800 font-mono-num">{st.avgSummary}%</div>
-                      </div>
-                    </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
 
-              {/* Desktop View: Table */}
+              {/* Desktop View: Table + Expandable 7-Skill Card */}
               <div className="hidden sm:block overflow-x-auto">
                 <table className="w-full text-right text-xs border-collapse">
                   <thead>
@@ -1147,28 +1238,83 @@ export const StaffViews: React.FC<StaffViewsProps> = ({
                       <th className="py-2.5 px-2">الدرجة</th>
                       <th className="py-2.5 px-2">النطق</th>
                       <th className="py-2.5 px-2">الحوار</th>
-                      <th className="py-2.5 px-2">التلخيص</th>
-                      <th className="py-2.5 px-2">إتقان ≥80%</th>
+                      <th className="py-2.5 px-2">بطاقة المهارات</th>
                     </tr>
                   </thead>
                   <tbody>
-                    {visibleCohort.map((st) => (
-                      <tr key={st.code} className="border-b border-slate-100 hover:bg-slate-50">
-                        <td className="py-2.5 px-2 font-bold text-slate-900">{st.nameAr}</td>
-                        <td className="py-2.5 px-2">{YEAR_LABELS[st.year]}</td>
-                        <td className="py-2.5 px-2 font-bold text-[#0F294A]">
-                          {CEFR_ARABIC_NAMES[st.cefr]}
-                        </td>
-                        <td className="py-2.5 px-2 font-mono-num">{st.completionPct}%</td>
-                        <td className="py-2.5 px-2 font-mono-num font-bold text-emerald-700">
-                          {st.avgScore}%
-                        </td>
-                        <td className="py-2.5 px-2 font-mono-num">{st.avgPronunciation}%</td>
-                        <td className="py-2.5 px-2 font-mono-num">{st.avgDialogue}%</td>
-                        <td className="py-2.5 px-2 font-mono-num">{st.avgSummary}%</td>
-                        <td className="py-2.5 px-2 font-mono-num">{st.masteryCount} وحدات</td>
-                      </tr>
-                    ))}
+                    {visibleCohort.map((st) => {
+                      const prof =
+                        state.studentProfiles?.[st.code] || computeProfileFromCohortSummary(st);
+                      const isExpanded = expandedStudentSkillCode === st.code;
+                      return (
+                        <React.Fragment key={st.code}>
+                          <tr className="border-b border-slate-100 hover:bg-slate-50">
+                            <td className="py-2.5 px-2 font-bold text-slate-900">{st.nameAr}</td>
+                            <td className="py-2.5 px-2">{YEAR_LABELS[st.year]}</td>
+                            <td className="py-2.5 px-2 font-bold text-[#0F294A]">
+                              {CEFR_ARABIC_NAMES[st.cefr]}
+                            </td>
+                            <td className="py-2.5 px-2 font-mono-num">{st.completionPct}%</td>
+                            <td className="py-2.5 px-2 font-mono-num font-bold text-emerald-700">
+                              {st.avgScore}%
+                            </td>
+                            <td className="py-2.5 px-2 font-mono-num">{st.avgPronunciation}%</td>
+                            <td className="py-2.5 px-2 font-mono-num">{st.avgDialogue}%</td>
+                            <td className="py-2.5 px-2">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setExpandedStudentSkillCode(isExpanded ? null : st.code)
+                                }
+                                className="px-2.5 py-1 rounded-lg border border-slate-300 bg-white text-[11px] font-bold text-[#0F294A] hover:bg-slate-100"
+                              >
+                                {isExpanded ? "إخفاء المهارات السبع" : "المهارات السبع"}
+                              </button>
+                            </td>
+                          </tr>
+                          {isExpanded && (
+                            <tr className="bg-slate-50/70">
+                              <td colSpan={8} className="p-3">
+                                <div className="grid grid-cols-7 gap-2 text-center">
+                                  {SEVEN_SKILL_META.map((m) => {
+                                    const snap = prof.skills[m.key];
+                                    const trendLabel =
+                                      snap.trend === "up"
+                                        ? "↑ صعوداً"
+                                        : snap.trend === "down"
+                                        ? "↓ تراجع"
+                                        : "→ ثابت";
+                                    const trendColor =
+                                      snap.trend === "up"
+                                        ? "text-emerald-700"
+                                        : snap.trend === "down"
+                                        ? "text-rose-700"
+                                        : "text-slate-500";
+                                    return (
+                                      <div
+                                        key={m.key}
+                                        className="p-2.5 rounded-xl bg-white border border-slate-200 space-y-1"
+                                      >
+                                        <div className="font-bold text-slate-700">{m.labelAr}</div>
+                                        <div className="font-mono-num text-sm font-extrabold text-[#0F294A]">
+                                          {snap.score}%
+                                        </div>
+                                        <div className="text-[10px] text-slate-500">
+                                          {scoreToLevelLabelAr(snap.score)}
+                                        </div>
+                                        <div className={`text-[10px] font-bold ${trendColor}`}>
+                                          {trendLabel}
+                                        </div>
+                                      </div>
+                                    );
+                                  })}
+                                </div>
+                              </td>
+                            </tr>
+                          )}
+                        </React.Fragment>
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>
