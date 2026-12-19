@@ -226,6 +226,7 @@ export interface MediationTask {
   sourceTextAr?: string;
   modelAnswer: string;
   keywords: string[];
+  keyPoints?: string[];
 }
 
 export interface LessonPackage {
@@ -275,7 +276,7 @@ export interface LessonPackage {
     checksAr: string[];
   };
   reviewedByStaff?: boolean;
-  approvalStatus?: "draft" | "pending_approval" | "published";
+  approvalStatus?: "draft" | "published";
   isDemo?: boolean;
   hiddenByStaff?: boolean;
   scheduledPublishAt?: string;
@@ -478,6 +479,7 @@ export interface CohortStudentSummary {
   avgDialogue: number;
   avgSummary: number;
   masteryCount: number;
+  lastActiveDate?: string;
   isDemo?: boolean;
 }
 
@@ -554,5 +556,12 @@ export interface EnglishLabState {
   academicYearLabel?: string;
   lastRecording?: LastRecordingSnapshot;
   studentProfiles?: Record<string, StudentSkillProfile>;
+  doctorAssignedLibraryStories?: Array<{
+    storyId: string;
+    subjectId: string;
+    doctorCode: string;
+    doctorNameAr: string;
+    assignedAt: string;
+  }>;
   isAppFrozen?: boolean;
 }

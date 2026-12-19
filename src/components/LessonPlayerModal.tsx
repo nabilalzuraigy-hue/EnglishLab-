@@ -69,6 +69,7 @@ import {
 import { UnifiedWordCard } from "./UnifiedWordCard";
 import { ContextualGrammarBlock } from "./ContextualGrammarBlock";
 import { SpeakDualButtons } from "./SpeakDualButtons";
+import { BidiText } from "./BidiText";
 
 interface LessonPlayerModalProps {
   lesson: LessonPackage;
@@ -124,7 +125,7 @@ const STEP_LABELS: Record<PlayerStep, string> = {
   5: "الترديد والنطق",
   6: "الكتابة والإملاء",
   7: "الحوار التفاعلي",
-  8: "الوساطة ونقل المعنى",
+  8: "عبّر بطريقتك ونقل المعنى",
   9: "النتيجة والإتقان",
 };
 
@@ -214,11 +215,12 @@ export const LessonPlayerModal: React.FC<LessonPlayerModalProps> = ({
 
   const isRemediationOnly = Boolean(remediateQuestionIds && remediateQuestionIds.length > 0);
   const [step, setStep] = useState<PlayerStep>(isRemediationOnly ? 4 : 1);
-  const [accent, setAccent] = useState<AccentType>(user.accent);
+  const accent: AccentType = "en-US";
   const [speedMode, setSpeedMode] = useState<SpeechSpeedMode>(initialSpeedMode);
   const speechRate = speechRateFromMode(speedMode);
   const [isSpeaking, setIsSpeaking] = useState(false);
   const [speechNoticeAr, setSpeechNoticeAr] = useState<string | null>(null);
+  const [stepGateNoticeAr, setStepGateNoticeAr] = useState<string | null>(null);
   const [latestRecording, setLatestRecording] = useState<LastRecordingSnapshot | null>(null);
 
   const maxQuizAttempts = lesson.maxQuizAttempts ?? 2;
@@ -228,9 +230,10 @@ export const LessonPlayerModal: React.FC<LessonPlayerModalProps> = ({
   const [quizStarted, setQuizStarted] = useState<boolean>(isRemediationOnly);
   const [quizFinished, setQuizFinished] = useState<boolean>(false);
 
-  // Step 1 timer
+  // Step 1 timer & playback tracking
   const [listenSeconds, setListenSeconds] = useState(0);
   const [listenActive, setListenActive] = useState(false);
+  const [hasPlayedStep1, setHasPlayedStep1] = useState(false);
 
   // Step 2 vocab inspector & saved ready phrases tracker
   const [selectedVocab, setSelectedVocab] = useState<VocabItem | null>(
@@ -264,12 +267,15 @@ export const LessonPlayerModal: React.FC<LessonPlayerModalProps> = ({
     >[]
   >([]);
 
-  // Step 5 Shadowing + Phoneme Diagnosis
+  // Step 5 Shadowing + Phoneme Diagnosis (voice score kept separate from typed writing practice)
   const [shadowIndex, setShadowIndex] = useState(0);
   const [isRecordingShadow, setIsRecordingShadow] = useState(false);
   const [shadowManualText, setShadowManualText] = useState("");
   const [shadowScores, setShadowScores] = useState<
     Record<number, { score: number; text: string; missed: string[] }>
+  >({});
+  const [shadowTypedPractice, setShadowTypedPractice] = useState<
+    Record<number, { text: string; matchedPct: number; missed: string[] }>
   >({});
   const recognizerRef = useRef<{ start: () => void; stop: () => void } | null>(null);
 
@@ -397,15 +403,9 @@ export const LessonPlayerModal: React.FC<LessonPlayerModalProps> = ({
   const shadowSentences =
     lesson.listeningSentences.length > 0 ? lesson.listeningSentences : [lesson.listeningPassage];
 
-  const handleSpeak = (text: string, forcedAccent?: AccentType) => {
-    const targetAccent = forcedAccent || accent;
+  const handleSpeak = (text: string) => {
     setIsSpeaking(true);
-    const res = speakEnglish(text, targetAccent, speechRate, () => setIsSpeaking(false));
-    if (res.usedFallbackToUS) {
-      setSpeechNoticeAr(
-        "الصوت البريطاني غير متوفر على جهازك — تم التشغيل بالصوت الأمريكي مؤقتاً."
-      );
-    }
+    speakEnglish(text, accent, speechRate, () => setIsSpeaking(false));
   };
 
   const handleStopSpeak = () => {
@@ -557,7 +557,7 @@ export const LessonPlayerModal: React.FC<LessonPlayerModalProps> = ({
   ) => {
     if (!isSpeechRecognitionSupported()) {
       setSpeechNoticeAr(
-        "التعرف الصوتي غير مدعوم في هذا المتصفح — استخدم حقل الكتابة الفوري بالأسفل وسيحسب نفس الدرجة التدريبية."
+        "التعرف الصوتي غير مدعوم في هذا المتصفح — يمكنك استخدام حقل تدريب الكتابة بالأسفل (لا يُحتسب ضمن درجة النطق)."
       );
       setBusy(false);
       return;
@@ -585,7 +585,7 @@ export const LessonPlayerModal: React.FC<LessonPlayerModalProps> = ({
     }
   };
 
-  const evaluateShadowText = (spoken: string) => {
+  const evaluateShadowVoice = (spoken: string) => {
     const clean = spoken.trim();
     if (!clean) return;
     const expected = shadowSentences[shadowIndex] || "";
@@ -595,6 +595,17 @@ export const LessonPlayerModal: React.FC<LessonPlayerModalProps> = ({
       [shadowIndex]: { score: res.score, text: clean, missed: res.missedWords },
     }));
     recordLatestOnly(clean, res.score, res.missedWords);
+  };
+
+  const evaluateShadowTyping = (typed: string) => {
+    const clean = typed.trim();
+    if (!clean) return;
+    const expected = shadowSentences[shadowIndex] || "";
+    const res = computeWordAccuracy(expected, clean);
+    setShadowTypedPractice((prev) => ({
+      ...prev,
+      [shadowIndex]: { text: clean, matchedPct: res.score, missed: res.missedWords },
+    }));
   };
 
   // Graduated Writing Evaluator for Stage 1..6
@@ -880,9 +891,10 @@ export const LessonPlayerModal: React.FC<LessonPlayerModalProps> = ({
     return Math.round((correctQIds.length / activeQuestions.length) * 100);
   }, [activeQuestions.length, correctQIds.length]);
 
+  const hasVoicePron = Object.keys(shadowScores).length > 0;
   const pronPct = useMemo(() => {
     const vals = Object.values(shadowScores).map((x) => x.score);
-    if (vals.length === 0) return isRemediationOnly ? 85 : 80;
+    if (vals.length === 0) return isRemediationOnly ? 85 : 0;
     return Math.round(vals.reduce((a, b) => a + b, 0) / vals.length);
   }, [shadowScores, isRemediationOnly]);
 
@@ -913,14 +925,23 @@ export const LessonPlayerModal: React.FC<LessonPlayerModalProps> = ({
 
   const summaryPct = Math.round((writingPct + mediationPct) / 2);
 
-  const overallPct = Math.round(
-    quizPct * 0.35 +
-      pronPct * 0.15 +
-      dialoguePct * 0.15 +
-      writingPct * 0.15 +
-      dictationPct * 0.1 +
-      mediationPct * 0.1
-  );
+  const overallPct = hasVoicePron || isRemediationOnly
+    ? Math.round(
+        quizPct * 0.35 +
+          pronPct * 0.15 +
+          dialoguePct * 0.15 +
+          writingPct * 0.15 +
+          dictationPct * 0.1 +
+          mediationPct * 0.1
+      )
+    : Math.round(
+        (quizPct * 0.35 +
+          dialoguePct * 0.15 +
+          writingPct * 0.15 +
+          dictationPct * 0.1 +
+          mediationPct * 0.1) /
+          0.85
+      );
   const mastered = overallPct >= 80;
 
   const handleFinalizeAndArchive = () => {
@@ -1018,30 +1039,80 @@ export const LessonPlayerModal: React.FC<LessonPlayerModalProps> = ({
   const dicModelRevealed = dicRevealed[dicIndex] || false;
   const dicDone = dicRewrittenDone[dicIndex] || false;
 
+  const currentVisPos = Math.max(1, visibleSteps.indexOf(step) + 1);
+  const stepProgressPct = Math.round((currentVisPos / visibleSteps.length) * 100);
+
+  const handleGoNextStep = () => {
+    setStepGateNoticeAr(null);
+    if (step === 1 && !hasPlayedStep1 && listenSeconds === 0) {
+      setStepGateNoticeAr("لم يكتمل الاستماع: اضغط زر التشغيل للاستماع للدرس أولاً قبل الانتقال.");
+      return;
+    }
+    if (
+      step === 5 &&
+      Object.keys(shadowScores).length === 0 &&
+      Object.keys(shadowTypedPractice).length === 0
+    ) {
+      setStepGateNoticeAr("لم يكتمل الترديد: استمع وردد جملة واحدة بالمايك أو عبر تدريب الكتابة أولاً.");
+      return;
+    }
+    if (
+      step === 6 &&
+      Object.keys(writingStageEval).length === 0 &&
+      Object.keys(dicEvalMap).length === 0
+    ) {
+      setStepGateNoticeAr("لم تكتمل الكتابة: أكمل فحص مرحلة واحدة من الكتابة أو الإملاء أولاً.");
+      return;
+    }
+    if (step === 7 && !dialogueCompletedRun) {
+      setStepGateNoticeAr("أكمل جولة الحوار بالضغط على «التبادل التالي» حتى نهاية المشهد.");
+      return;
+    }
+    if (step === 8 && !mediationEval) {
+      setStepGateNoticeAr("اكتب تعبيرك بأسلوبك واضغط «تقييم نقل المعنى» أولاً قبل عرض النتيجة النهائية.");
+      return;
+    }
+    setStep(getNextStep(step));
+  };
+
   return (
     <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-2 sm:p-4">
       <div className="bg-white w-full max-w-4xl max-h-[94vh] rounded-2xl border border-slate-200 shadow-2xl flex flex-col overflow-hidden">
         {/* Player Header */}
-        <div className="px-4 sm:px-6 py-3.5 border-b border-slate-200 bg-slate-50 flex flex-wrap items-center justify-between gap-2.5">
-          <div className="min-w-0 flex-1">
-            <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
-              <span>{subjectNameAr}</span>
-              <span aria-hidden="true">·</span>
-              <span>{LEVEL_ARABIC[lesson.cefr] || lesson.cefr}</span>
-              <span aria-hidden="true">·</span>
-              <span className="tabular-nums">{lesson.estimatedMinutes} دقائق</span>
+        <div className="px-3.5 sm:px-6 py-3 border-b border-slate-200 bg-slate-50 space-y-2">
+          <div className="flex items-start justify-between gap-2">
+            <div className="min-w-0 flex-1">
+              <div className="flex flex-wrap items-center gap-1.5 text-[11px] sm:text-xs text-slate-500">
+                <BidiText text={subjectNameAr} />
+                <span aria-hidden="true">·</span>
+                <span>{LEVEL_ARABIC[lesson.cefr] || lesson.cefr}</span>
+                <span aria-hidden="true">·</span>
+                <span className="tabular-nums">{lesson.estimatedMinutes} دقائق</span>
+              </div>
+              <h2 className="text-sm sm:text-lg font-bold text-[#0F294A] leading-snug break-words mt-0.5">
+                <BidiText text={lesson.titleAr} />
+              </h2>
             </div>
-            <h2 className="text-base sm:text-lg font-bold text-[#0F294A] truncate">
-              {lesson.titleAr}
-            </h2>
+
+            <button
+              type="button"
+              onClick={() => {
+                handleStopSpeak();
+                onClose();
+              }}
+              className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 hover:text-slate-900 hover:bg-slate-100 shrink-0"
+              aria-label="إغلاق الدرس"
+            >
+              <X className="w-5 h-5" />
+            </button>
           </div>
 
-          <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+          <div className="flex flex-wrap items-center gap-1.5">
             {onToggleDownload && (
               <button
                 type="button"
                 onClick={() => onToggleDownload(lesson.id)}
-                className={`min-h-[36px] px-3 py-1.5 rounded-lg border text-xs font-bold whitespace-nowrap flex items-center gap-1.5 transition-colors ${
+                className={`min-h-[34px] px-2.5 sm:px-3 py-1 rounded-lg border text-xs font-bold whitespace-nowrap flex items-center gap-1.5 transition-colors ${
                   isDownloaded
                     ? "border-emerald-300 bg-emerald-50 text-emerald-800 hover:bg-emerald-100"
                     : "border-slate-300 bg-white text-[#0F294A] hover:bg-slate-100"
@@ -1053,80 +1124,112 @@ export const LessonPlayerModal: React.FC<LessonPlayerModalProps> = ({
                 ) : (
                   <Download className="w-3.5 h-3.5 text-[#0F294A] shrink-0" />
                 )}
-                <span>{isDownloaded ? "محفوظ دون إنترنت" : "غير محفوظ · احفظ دون إنترنت"}</span>
+                <span>{isDownloaded ? "محفوظ" : "حفظ دون نت"}</span>
               </button>
             )}
             <button
               type="button"
-              onClick={() => setAccent((a) => (a === "en-US" ? "en-GB" : "en-US"))}
-              className="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-100 whitespace-nowrap"
-            >
-              {accent === "en-US" ? "أمريكي" : "بريطاني"}
-            </button>
-            <button
-              type="button"
               onClick={() => setSpeedMode((m) => (m === "normal" ? "slow" : "normal"))}
-              className="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-100 whitespace-nowrap"
+              className={`min-h-[34px] px-2.5 py-1 rounded-lg border text-xs font-semibold whitespace-nowrap ${
+                speedMode === "slow"
+                  ? "border-amber-300 bg-amber-50 text-amber-900"
+                  : "border-slate-200 bg-white text-slate-700 hover:bg-slate-100"
+              }`}
             >
-              {speedMode === "slow" ? "بطيء" : "عادي"}
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                handleStopSpeak();
-                onClose();
-              }}
-              className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 hover:text-slate-900 hover:bg-slate-100"
-              aria-label="إغلاق الدرس"
-            >
-              <X className="w-5 h-5" />
+              {speedMode === "slow" ? "بطيء 0.75x ✓" : "بطيء"}
             </button>
           </div>
         </div>
 
-        {/* Stepper Bar (respecting Doctor activity toggles) */}
-        <div className="px-4 sm:px-6 py-2.5 border-b border-slate-100 bg-white flex items-center justify-between gap-4 overflow-x-auto">
-          <div className="flex items-center gap-1.5 shrink-0">
-            {visibleSteps.map((s, visIdx) => (
-              <button
-                key={s}
-                type="button"
-                onClick={() => {
-                  if (!isRemediationOnly || s === 4 || s === 9) setStep(s);
-                }}
-                className={`h-7 px-2.5 rounded-md text-xs font-semibold transition-colors whitespace-nowrap ${
-                  step === s
-                    ? "bg-[#0F294A] text-white"
-                    : s < step
-                    ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
-                    : "bg-slate-100 text-slate-500 hover:bg-slate-200"
-                }`}
-              >
-                {visIdx + 1}. {STEP_LABELS[s]}
-              </button>
-            ))}
+        {/* Single Sequential Step Title & Progress Bar (No Scrollable Tabs) */}
+        <div className="px-3.5 sm:px-6 py-2.5 border-b border-slate-100 bg-white space-y-2">
+          <div className="flex items-center justify-between gap-2">
+            <div className="text-xs sm:text-sm font-extrabold text-[#0F294A] truncate">
+              الخطوة {currentVisPos} من {visibleSteps.length}: {STEP_LABELS[step]}
+            </div>
+            <span className="font-mono-num text-[11px] font-bold text-emerald-700 shrink-0">
+              {stepProgressPct}%
+            </span>
+          </div>
+          <div className="h-2 w-full rounded-full bg-slate-100 overflow-hidden">
+            <div
+              className="h-full bg-emerald-600 transition-all duration-300"
+              style={{ width: `${stepProgressPct}%` }}
+            />
           </div>
         </div>
 
         {/* Player Body */}
-        <div className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-5">
-          {/* STEP 1: BLIND LISTENING */}
+        <div className="flex-1 overflow-y-auto p-3.5 sm:p-6 space-y-4">
+          {stepGateNoticeAr && (
+            <div className="p-3 rounded-xl border border-amber-300 bg-amber-50 text-xs font-bold text-amber-950 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <AlertCircle className="w-4 h-4 text-amber-700 shrink-0" />
+                <span>{stepGateNoticeAr}</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setStepGateNoticeAr(null)}
+                className="text-amber-800 hover:text-amber-950 font-bold px-1.5"
+              >
+                ×
+              </button>
+            </div>
+          )}
+
+          {/* STEP 1: BLIND LISTENING (Play button as VERY FIRST visible element) */}
           {step === 1 && (
-            <div className="space-y-5">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div>
-                  <h3 className="text-lg font-bold text-slate-900">1. الاستماع بدون نص</h3>
-                  <p className="text-sm text-slate-600">
-                    استمع أولاً بتركيز دون قراءة النص ({lesson.listeningTargetSeconds} ثانية مستهدفة) لتدريب الأذن.
-                  </p>
+            <div className="space-y-4">
+              <div className="rounded-2xl border border-emerald-200 bg-emerald-50/50 p-4 space-y-3">
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setStepGateNoticeAr(null);
+                      if (isSpeaking) {
+                        handleStopSpeak();
+                        setListenActive(false);
+                      } else {
+                        setHasPlayedStep1(true);
+                        setListenActive(true);
+                        speakEnglish(lesson.listeningPassage, "en-US", speechRate, () => {
+                          setIsSpeaking(false);
+                          setListenActive(false);
+                        });
+                        setIsSpeaking(true);
+                      }
+                    }}
+                    className="min-h-[48px] flex-1 px-4 py-2.5 rounded-xl bg-emerald-700 text-white font-bold text-sm hover:bg-emerald-800 flex items-center justify-center gap-2"
+                  >
+                    {isSpeaking ? <Pause className="w-5 h-5" /> : <Play className="w-5 h-5" />}
+                    <span>{isSpeaking ? "إيقاف الصوت" : "تشغيل الاستماع (إنجليزي)"}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setSpeedMode((m) => (m === "normal" ? "slow" : "normal"))
+                    }
+                    className={`min-h-[48px] px-4 py-2.5 rounded-xl border text-xs font-bold whitespace-nowrap ${
+                      speedMode === "slow"
+                        ? "border-amber-400 bg-amber-100 text-amber-950"
+                        : "border-slate-300 bg-white text-slate-800 hover:bg-slate-100"
+                    }`}
+                  >
+                    {speedMode === "slow" ? "بطيء 0.75x ✓" : "بطيء"}
+                  </button>
+
+                  <span className="min-h-[48px] px-3 py-2 rounded-xl bg-white border border-slate-200 font-mono-num text-xs font-bold text-[#0F294A] flex items-center">
+                    {Math.floor(listenSeconds / 60)}:{String(listenSeconds % 60).padStart(2, "0")}
+                  </span>
                 </div>
-                <span className="font-mono-num text-sm font-semibold text-[#0F294A] bg-slate-100 px-3 py-1.5 rounded-lg">
-                  {Math.floor(listenSeconds / 60)}:{String(listenSeconds % 60).padStart(2, "0")}
-                </span>
+                <p className="text-xs text-slate-600 text-center">
+                  استمع أولاً بتركيز دون قراءة النص ({lesson.listeningTargetSeconds} ثانية مستهدفة) لتدريب الأذن.
+                </p>
               </div>
 
               {lesson.kind === "story" && (
-                <div className="rounded-xl border border-emerald-200 bg-emerald-50/50 p-4 space-y-1.5 text-xs">
+                <div className="rounded-xl border border-slate-200 bg-white p-4 space-y-1.5 text-xs">
                   <div className="flex flex-wrap items-center gap-2 text-slate-700 font-semibold">
                     <span>السنة {lesson.year}</span>
                     <span aria-hidden="true">·</span>
@@ -1143,7 +1246,7 @@ export const LessonPlayerModal: React.FC<LessonPlayerModalProps> = ({
                   </div>
                   <div className="text-slate-700">
                     <strong className="text-[#0F294A]">القاعدة المستهدفة: </strong>
-                    <span className="font-en">
+                    <span className="font-en" dir="ltr">
                       {lesson.targetGrammarLabel || lesson.grammarRule.titleAr}
                     </span>
                   </div>
@@ -1151,100 +1254,12 @@ export const LessonPlayerModal: React.FC<LessonPlayerModalProps> = ({
                     <strong className="text-[#0F294A]">
                       الكلمات الجديدة ({Math.min(8, lesson.vocabulary.length)}):{" "}
                     </strong>
-                    <span className="font-en">
+                    <span className="font-en" dir="ltr">
                       {lesson.vocabulary.slice(0, 8).map((v) => v.word).join(" · ")}
                     </span>
                   </div>
                 </div>
               )}
-
-              <div className="rounded-2xl border border-slate-200 bg-slate-50 p-6 text-center space-y-4">
-                <div className="w-14 h-14 mx-auto rounded-full bg-[#0F294A] text-white flex items-center justify-center">
-                  <Volume2 className="w-7 h-7" />
-                </div>
-                <p className="text-sm text-slate-700 max-w-md mx-auto leading-relaxed">
-                  اضغط تشغيل للاستماع عبر صوت جهازك مجاناً دون إنترنت ({accent === "en-US" ? "نطق أمريكي" : "نطق بريطاني"}).
-                </p>
-
-                <div className="flex flex-wrap items-center justify-center gap-2.5">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (isSpeaking) {
-                        handleStopSpeak();
-                        setListenActive(false);
-                      } else {
-                        setAccent("en-US");
-                        setListenActive(true);
-                        speakEnglish(lesson.listeningPassage, "en-US", speechRate, () => {
-                          setIsSpeaking(false);
-                          setListenActive(false);
-                        });
-                        setIsSpeaking(true);
-                      }
-                    }}
-                    className="min-h-[44px] px-5 py-2.5 rounded-xl bg-emerald-700 text-white font-semibold text-sm hover:bg-emerald-800 flex items-center gap-2"
-                  >
-                    {isSpeaking && accent === "en-US" ? (
-                      <Pause className="w-4 h-4" />
-                    ) : (
-                      <Play className="w-4 h-4" />
-                    )}
-                    {isSpeaking && accent === "en-US" ? "إيقاف" : "استمع أمريكي (US)"}
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (isSpeaking) {
-                        handleStopSpeak();
-                        setListenActive(false);
-                      } else {
-                        setAccent("en-GB");
-                        setListenActive(true);
-                        const res = speakEnglish(
-                          lesson.listeningPassage,
-                          "en-GB",
-                          speechRate,
-                          () => {
-                            setIsSpeaking(false);
-                            setListenActive(false);
-                          }
-                        );
-                        if (res.usedFallbackToUS) {
-                          setSpeechNoticeAr(
-                            "الصوت البريطاني غير مثبّت في جهازك — تم التشغيل بالصوت الأمريكي مؤقتاً."
-                          );
-                        }
-                        setIsSpeaking(true);
-                      }
-                    }}
-                    className="min-h-[44px] px-5 py-2.5 rounded-xl bg-[#0F294A] text-white font-semibold text-sm hover:bg-blue-950 flex items-center gap-2"
-                  >
-                    {isSpeaking && accent === "en-GB" ? (
-                      <Pause className="w-4 h-4" />
-                    ) : (
-                      <Play className="w-4 h-4" />
-                    )}
-                    {isSpeaking && accent === "en-GB" ? "إيقاف" : "استمع بريطاني (UK)"}
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setSpeedMode((m) => (m === "normal" ? "slow" : "normal"))
-                    }
-                    className="min-h-[44px] px-4 py-2.5 rounded-xl border border-slate-300 bg-white text-slate-700 text-sm font-medium hover:bg-slate-100"
-                  >
-                    السرعة: {speedMode === "normal" ? "عادية 1x" : "بطيئة للتعلم 0.75x"}
-                  </button>
-                </div>
-                {speechNoticeAr && (
-                  <p className="text-xs text-amber-900 bg-amber-50 border border-amber-200 px-3 py-2 rounded-xl inline-block">
-                    {speechNoticeAr}
-                  </p>
-                )}
-              </div>
             </div>
           )}
 
@@ -1442,7 +1457,7 @@ export const LessonPlayerModal: React.FC<LessonPlayerModalProps> = ({
                           <button
                             type="button"
                             onClick={() => handleSpeak(p.en)}
-                            className="space-y-0.5 text-right flex-1 min-w-[160px]"
+                            className="space-y-0.5 text-right flex-1 min-w-0"
                           >
                             <div className="font-en text-sm font-semibold text-slate-900 hover:text-[#0F294A] text-left">
                               {p.en}
@@ -1807,7 +1822,7 @@ export const LessonPlayerModal: React.FC<LessonPlayerModalProps> = ({
                 <div>
                   <h3 className="text-lg font-bold text-slate-900">5. الترديد وتشخيص الصوت والنبر</h3>
                   <p className="text-sm text-slate-600">
-                    استمع للجملة ثم ردّدها (أو اكتبها) لمعرفة نسبة النطق والصوت والنبر الدقيقين.
+                    استمع للجملة ثم ردّدها بالمايك لمعرفة درجة النطق (أو تدرّب بالكتابة كنشاط كتابي مستقل).
                   </p>
                 </div>
                 <span className="text-xs font-semibold text-slate-600">
@@ -1815,11 +1830,11 @@ export const LessonPlayerModal: React.FC<LessonPlayerModalProps> = ({
                 </span>
               </div>
 
-              <div className="rounded-2xl border border-slate-200 bg-white p-5 space-y-4">
+              <div className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 space-y-4">
                 <button
                   type="button"
                   onClick={() => handleSpeak(shadowSentences[shadowIndex])}
-                  className="w-full text-left font-en text-lg font-bold text-[#0F294A] hover:text-emerald-700 bg-slate-50 p-4 rounded-xl border border-slate-200"
+                  className="w-full text-left font-en text-base sm:text-lg font-bold text-[#0F294A] hover:text-emerald-700 bg-slate-50 p-4 rounded-xl border border-slate-200 break-words"
                 >
                   {shadowSentences[shadowIndex]}
                 </button>
@@ -1869,7 +1884,7 @@ export const LessonPlayerModal: React.FC<LessonPlayerModalProps> = ({
                         startVoiceCapture(
                           (transcript) => {
                             setShadowManualText(transcript);
-                            evaluateShadowText(transcript);
+                            evaluateShadowVoice(transcript);
                           },
                           setIsRecordingShadow
                         );
@@ -1893,38 +1908,16 @@ export const LessonPlayerModal: React.FC<LessonPlayerModalProps> = ({
                   </div>
                 )}
 
-                <div className="space-y-2 pt-2 border-t border-slate-100">
-                  <label className="block text-xs text-slate-600">
-                    بديل الكتابة الفوري (يعطي نفس الدرجة التدريبية عند تعذر الميكروفون أو الهدوء):
-                  </label>
-                  <div className="flex flex-wrap gap-2">
-                    <input
-                      type="text"
-                      value={shadowManualText}
-                      onChange={(e) => setShadowManualText(e.target.value)}
-                      placeholder="اكتب الجملة بالإنجليزية للتقييم..."
-                      className="font-en flex-1 min-w-[200px] px-3 py-2 rounded-xl border border-slate-300 text-sm"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => evaluateShadowText(shadowManualText)}
-                      className="px-4 py-2 rounded-xl bg-[#0F294A] text-white text-xs font-semibold"
-                    >
-                      احسب النسبة
-                    </button>
-                  </div>
-                </div>
-
                 {shadowScores[shadowIndex] && (
                   <div className="p-4 rounded-xl bg-emerald-50 border border-emerald-200 space-y-2">
                     <div className="flex items-center justify-between">
-                      <span className="text-sm font-bold text-emerald-900">دقة التطابق النطقي</span>
+                      <span className="text-sm font-bold text-emerald-900">دقة التطابق النطقي بالصوت</span>
                       <span className="font-mono-num text-lg font-extrabold text-emerald-800">
                         {shadowScores[shadowIndex].score}%
                       </span>
                     </div>
                     <div className="text-xs text-slate-700">
-                      النص المسجل:{" "}
+                      النص المسجل بالمايك:{" "}
                       <span className="font-en font-semibold">
                         "{shadowScores[shadowIndex].text}"
                       </span>
@@ -1939,6 +1932,60 @@ export const LessonPlayerModal: React.FC<LessonPlayerModalProps> = ({
                     )}
                   </div>
                 )}
+
+                <div className="space-y-2 pt-3 border-t border-slate-100">
+                  <div className="flex flex-wrap items-center justify-between gap-1.5">
+                    <label className="text-xs font-bold text-[#0F294A]">
+                      تدريب كتابة إضافي (لا يعطي درجة نطق ولا يدخل في نسبتها):
+                    </label>
+                    <span className="px-2 py-0.5 rounded bg-slate-100 text-slate-700 text-[10px] font-bold">
+                      تدريب كتابة
+                    </span>
+                  </div>
+                  <div className="flex flex-col sm:flex-row gap-2">
+                    <input
+                      type="text"
+                      value={shadowManualText}
+                      onChange={(e) => setShadowManualText(e.target.value)}
+                      placeholder="اكتب الجملة بالإنجليزية للتدريب الكتابي فقط..."
+                      className="font-en w-full sm:flex-1 min-w-0 px-3 py-2 rounded-xl border border-slate-300 text-sm"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => evaluateShadowTyping(shadowManualText)}
+                      className="px-4 py-2 rounded-xl bg-slate-800 text-white text-xs font-semibold shrink-0"
+                    >
+                      فحص الكتابة
+                    </button>
+                  </div>
+
+                  {shadowTypedPractice[shadowIndex] && (
+                    <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-1">
+                      <div className="flex items-center justify-between gap-2 text-xs">
+                        <span className="font-bold text-[#0F294A]">
+                          تدريب كتابة · تطابق النص المكتوب
+                        </span>
+                        <span className="px-2 py-0.5 rounded bg-slate-200 text-slate-800 font-bold text-[10px]">
+                          تدريب كتابة فقط (خارج درجة النطق)
+                        </span>
+                      </div>
+                      <div className="text-xs text-slate-700">
+                        كتابتك:{" "}
+                        <span className="font-en font-semibold">
+                          "{shadowTypedPractice[shadowIndex].text}"
+                        </span>
+                      </div>
+                      {shadowTypedPractice[shadowIndex].missed.length > 0 && (
+                        <div className="text-[11px] text-amber-800">
+                          كلمات ناقصة في الكتابة:{" "}
+                          <span className="font-en font-semibold">
+                            {shadowTypedPractice[shadowIndex].missed.join(", ")}
+                          </span>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
 
                 <div className="flex justify-between pt-2">
                   <button
@@ -2360,7 +2407,7 @@ export const LessonPlayerModal: React.FC<LessonPlayerModalProps> = ({
                           <label className="block text-xs font-bold text-[#0F294A]">
                             إعادة كتابة الجملة أو الفقرة بعد التصحيح (لتثبيت الصواب):
                           </label>
-                          <div className="flex flex-wrap gap-2">
+                          <div className="flex flex-col sm:flex-row gap-2">
                             <input
                               type="text"
                               value={writingRewriteInputs[currentWritingStage] || ""}
@@ -2371,12 +2418,12 @@ export const LessonPlayerModal: React.FC<LessonPlayerModalProps> = ({
                                 }))
                               }
                               placeholder="أعد كتابة الصيغة الصحيحة هنا..."
-                              className="font-en flex-1 min-w-[200px] px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs"
+                              className="font-en w-full sm:flex-1 min-w-0 px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs"
                             />
                             <button
                               type="button"
                               onClick={() => handleConfirmWritingRewrite(currentWritingStage)}
-                              className="px-4 py-2 rounded-xl bg-emerald-700 text-white text-xs font-bold"
+                              className="px-4 py-2 rounded-xl bg-emerald-700 text-white text-xs font-bold shrink-0"
                             >
                               {currentStageRewritten ? "تم التثبيت ✓" : "تأكيد الإعادة"}
                             </button>
@@ -2448,18 +2495,18 @@ export const LessonPlayerModal: React.FC<LessonPlayerModalProps> = ({
                     />
                   </div>
 
-                  <div className="flex flex-wrap gap-2">
+                  <div className="flex flex-col sm:flex-row gap-2">
                     <input
                       type="text"
                       value={dicInput}
                       onChange={(e) => setDicInput(e.target.value)}
                       placeholder="اكتب ما سمعته بدقة..."
-                      className="font-en flex-1 min-w-[200px] px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm"
+                      className="font-en w-full sm:flex-1 min-w-0 px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm"
                     />
                     <button
                       type="button"
                       onClick={handleEvaluateDictation}
-                      className="px-5 py-2.5 rounded-xl bg-emerald-700 text-white text-xs font-bold"
+                      className="px-5 py-2.5 rounded-xl bg-emerald-700 text-white text-xs font-bold shrink-0"
                     >
                       {dicEval && !dicEval.passed ? "فحص تعديلي" : "فحص الإملاء"}
                     </button>
@@ -2513,18 +2560,18 @@ export const LessonPlayerModal: React.FC<LessonPlayerModalProps> = ({
                         </div>
                       )}
 
-                      <div className="pt-2 border-t border-slate-200 flex flex-wrap gap-2 items-center">
+                      <div className="pt-2 border-t border-slate-200 flex flex-col sm:flex-row gap-2 sm:items-center">
                         <input
                           type="text"
                           value={dicRewriteInput}
                           onChange={(e) => setDicRewriteInput(e.target.value)}
                           placeholder="أعد كتابة الإملاء الصحيح للتثبيت..."
-                          className="font-en flex-1 min-w-[180px] px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-xs"
+                          className="font-en w-full sm:flex-1 min-w-0 px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-xs"
                         />
                         <button
                           type="button"
                           onClick={handleConfirmDictationRewrite}
-                          className="px-3.5 py-1.5 rounded-lg bg-[#0F294A] text-white text-xs font-bold"
+                          className="px-3.5 py-1.5 rounded-lg bg-[#0F294A] text-white text-xs font-bold shrink-0"
                         >
                           {dicDone ? "تم التثبيت ✓" : "تأكيد الإعادة"}
                         </button>
@@ -2601,9 +2648,9 @@ export const LessonPlayerModal: React.FC<LessonPlayerModalProps> = ({
                 </div>
               </div>
 
-              {/* Level-adapted mode & Helper Phrases toggles */}
-              <div className="flex flex-wrap items-center justify-between gap-2 bg-slate-50 p-2.5 rounded-xl border border-slate-200">
-                <div className="flex flex-wrap items-center gap-1">
+              {/* Level-adapted mode & Helper Phrases toggles (auto-hidden when free mode selected) */}
+              <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 bg-slate-50 p-3 rounded-xl border border-slate-200">
+                <div className="flex flex-wrap items-center gap-1.5">
                   <span className="text-[11px] font-bold text-slate-600 ml-1">طريقة الرد:</span>
                   {(
                     [
@@ -2615,8 +2662,15 @@ export const LessonPlayerModal: React.FC<LessonPlayerModalProps> = ({
                     <button
                       key={m.id}
                       type="button"
-                      onClick={() => setDialogueMode(m.id)}
-                      className={`px-2.5 py-1 rounded-lg text-[11px] font-bold ${
+                      onClick={() => {
+                        setDialogueMode(m.id);
+                        if (m.id === "free") {
+                          setShowHelpPhrases(false);
+                        } else if (m.id === "choice") {
+                          setShowHelpPhrases(true);
+                        }
+                      }}
+                      className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold transition-colors ${
                         dialogueMode === m.id
                           ? "bg-[#0F294A] text-white"
                           : "bg-white text-slate-600 border border-slate-200"
@@ -2626,18 +2680,28 @@ export const LessonPlayerModal: React.FC<LessonPlayerModalProps> = ({
                     </button>
                   ))}
                 </div>
-                <button
-                  type="button"
-                  onClick={() => setShowHelpPhrases((v) => !v)}
-                  className="px-2.5 py-1 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 text-[11px] font-bold"
-                >
-                  {showHelpPhrases ? "إخفاء العبارات المساعدة" : "عبارات مساعدة (توضيح / موافقة / سؤال)"}
-                </button>
+                {dialogueMode !== "free" ? (
+                  <button
+                    type="button"
+                    onClick={() => setShowHelpPhrases((v) => !v)}
+                    className="w-full sm:w-auto px-3 py-1.5 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 text-[11px] font-bold text-center"
+                  >
+                    {showHelpPhrases
+                      ? "إخفاء العبارات المساعدة"
+                      : dialogueMode === "complete"
+                      ? "عبارات مساعدة (مختصرة)"
+                      : "عبارات مساعدة (توضيح / موافقة / سؤال)"}
+                  </button>
+                ) : (
+                  <span className="text-[11px] text-slate-500 font-semibold">
+                    العبارات المساعدة مخفية في وضع الرد الحر
+                  </span>
+                )}
               </div>
 
-              {showHelpPhrases && (
+              {dialogueMode !== "free" && showHelpPhrases && (
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 p-3 rounded-xl bg-emerald-50/50 border border-emerald-200">
-                  {HELP_PHRASES.map((hp, i) => (
+                  {(dialogueMode === "complete" ? HELP_PHRASES.slice(0, 2) : HELP_PHRASES).map((hp, i) => (
                     <button
                       key={i}
                       type="button"
@@ -2645,11 +2709,13 @@ export const LessonPlayerModal: React.FC<LessonPlayerModalProps> = ({
                         setDialogueInput(hp.en);
                         handleSpeak(hp.en);
                       }}
-                      className="text-right p-2 rounded-lg bg-white border border-emerald-200 hover:border-emerald-500 text-xs"
+                      className="text-right p-2.5 rounded-lg bg-white border border-emerald-200 hover:border-emerald-500 text-xs min-w-0"
                     >
                       <div className="font-bold text-emerald-800">{hp.tag}</div>
-                      <div className="font-en text-slate-900 font-semibold">{hp.en}</div>
-                      <div className="text-[11px] text-slate-500">{hp.ar}</div>
+                      <div className="font-en text-slate-900 font-semibold break-words" dir="ltr">
+                        {hp.en}
+                      </div>
+                      <div className="text-[11px] text-slate-500 mt-0.5 break-words">{hp.ar}</div>
                     </button>
                   ))}
                 </div>
@@ -2661,16 +2727,16 @@ export const LessonPlayerModal: React.FC<LessonPlayerModalProps> = ({
                   <div className="text-xs font-extrabold text-indigo-950">
                     تمثيل مشهد وإكمال ما ستقوله الشخصية:
                   </div>
-                  <p className="text-xs text-slate-700">
+                  <p className="text-xs text-slate-700 leading-relaxed">
                     تخيّل أنك مكان شخصية «{dialogueTurns[0]?.speakerName || "البطل"}» الآن — ماذا ستقول في الموقف التالي؟
                   </p>
-                  <div className="flex flex-wrap gap-2">
+                  <div className="flex flex-col sm:flex-row gap-2">
                     <input
                       type="text"
                       value={storyPredictText}
                       onChange={(e) => setStoryPredictText(e.target.value)}
                       placeholder="أكمل ما ستقوله الشخصية بالإنجليزية..."
-                      className="font-en flex-1 min-w-[200px] px-3 py-1.5 rounded-lg border border-indigo-200 bg-white text-xs"
+                      className="font-en w-full sm:flex-1 min-w-0 px-3 py-2 rounded-lg border border-indigo-200 bg-white text-xs"
                     />
                     <button
                       type="button"
@@ -2684,7 +2750,7 @@ export const LessonPlayerModal: React.FC<LessonPlayerModalProps> = ({
                             : `توجيه لطيف: ${evalRes.issues[0]?.detailAr || "أضف فعلاً واضحاً للجملة."}`
                         );
                       }}
-                      className="px-3 py-1.5 rounded-lg bg-indigo-900 text-white text-xs font-bold"
+                      className="px-3.5 py-2 rounded-lg bg-indigo-900 text-white text-xs font-bold shrink-0"
                     >
                       تحقق من توقعك
                     </button>
@@ -2785,13 +2851,13 @@ export const LessonPlayerModal: React.FC<LessonPlayerModalProps> = ({
                         </div>
                       )}
 
-                      <div className="flex flex-wrap gap-2">
+                      <div className="grid grid-cols-2 sm:flex gap-2">
                         <input
                           type="text"
                           value={dialogueInput}
                           onChange={(e) => setDialogueInput(e.target.value)}
                           placeholder="Speak or type your reply in English..."
-                          className="font-en flex-1 min-w-[200px] px-3 py-2 rounded-xl border border-slate-300 bg-white text-sm"
+                          className="col-span-2 sm:flex-1 min-w-0 font-en px-3 py-2.5 rounded-xl border border-slate-300 bg-white text-sm"
                         />
                         <button
                           type="button"
@@ -2804,17 +2870,17 @@ export const LessonPlayerModal: React.FC<LessonPlayerModalProps> = ({
                               setIsRecordingDialogue
                             )
                           }
-                          className={`px-4 py-2 rounded-xl text-white text-xs font-semibold flex items-center gap-1.5 ${
+                          className={`min-h-[42px] px-3.5 py-2 rounded-xl text-white text-xs font-semibold flex items-center justify-center gap-1.5 ${
                             isRecordingDialogue ? "bg-rose-600" : "bg-emerald-700"
                           }`}
                         >
-                          <Mic className="w-4 h-4" />
-                          {isRecordingDialogue ? "جاري التسجيل..." : "رد صوتي"}
+                          <Mic className="w-4 h-4 shrink-0" />
+                          <span>{isRecordingDialogue ? "جاري التسجيل..." : "رد صوتي"}</span>
                         </button>
                         <button
                           type="button"
                           onClick={() => handleSubmitDialogueTurn()}
-                          className="px-4 py-2 rounded-xl bg-[#0F294A] text-white text-xs font-semibold"
+                          className="min-h-[42px] px-3.5 py-2 rounded-xl bg-[#0F294A] text-white text-xs font-semibold flex items-center justify-center"
                         >
                           إرسال وتقييم
                         </button>
@@ -2907,27 +2973,42 @@ export const LessonPlayerModal: React.FC<LessonPlayerModalProps> = ({
             </div>
           )}
 
-          {/* STEP 8: MEDIATION & MEANING TRANSFER + OPTIONAL SOCRATIC FOLLOW-UP */}
+          {/* STEP 8: EXPRESS IN YOUR OWN WAY (RETELL / SUMMARIZE WITH KEY POINTS) */}
           {step === 8 && (
             <div className="space-y-4">
               <div>
                 <h3 className="text-lg font-bold text-slate-900">
-                  الوساطة ونقل المعنى
+                  عبّر بطريقتك ونقل المعنى
                 </h3>
                 <p className="text-xs text-slate-600">
                   {mediationTask.taskType === "story_retell"
-                    ? "انقل أحداث القصة لشخص لم يقرأها بوضوح وإيجاز."
-                    : "لخّص أو اشرح الفكرة بكلمات بسيطة أو انقل معناها بين العربية والإنجليزية."}
+                    ? "انقل أحداث القصة بأسلوبك الخاص لشخص لم يقرأها بوضوح وإيجاز."
+                    : "لخّص الفكرة الأساسية أو عبّر عنها بأسلوبك الخاص دون نقل الجمل حرفياً."}
                 </p>
               </div>
 
-              <div className="rounded-2xl border border-slate-200 bg-white p-5 space-y-4">
+              <div className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 space-y-4">
                 <div className="text-xs font-extrabold text-[#0F294A]">
                   {mediationTask.promptAr}
                 </div>
-                {mediationTask.sourceTextEn && (
-                  <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 font-en text-sm text-slate-800">
-                    {mediationTask.sourceTextEn}
+                {mediationTask.keyPoints && mediationTask.keyPoints.length > 0 ? (
+                  <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-1.5">
+                    <div className="text-xs font-bold text-[#0F294A]">
+                      {lesson.kind === "story"
+                        ? "نقاط تلخيص أحداث القصة (3 نقاط):"
+                        : "النقاط الأساسية للتعبير بأسلوبك (3 نقاط):"}
+                    </div>
+                    <ul className="space-y-1 list-disc list-inside text-xs text-slate-700 leading-relaxed">
+                      {mediationTask.keyPoints.slice(0, 3).map((pt, idx) => (
+                        <li key={idx} className="break-words">
+                          {pt}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                ) : (
+                  <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-700">
+                    عبّر عن الفكرة الرئيسية للنص بأسلوبك الخاص وبجمل واضحة ومختصرة.
                   </div>
                 )}
 
@@ -2998,18 +3079,18 @@ export const LessonPlayerModal: React.FC<LessonPlayerModalProps> = ({
                         <span className="text-slate-900">{mediationTask.modelAnswer}</span>
                       </div>
                     )}
-                    <div className="pt-2 border-t border-slate-200 flex flex-wrap gap-2">
+                    <div className="pt-2 border-t border-slate-200 flex flex-col sm:flex-row gap-2">
                       <input
                         type="text"
                         value={mediationRewrite}
                         onChange={(e) => setMediationRewrite(e.target.value)}
                         placeholder="أعد كتابة النسخة المصححة لتثبيتها..."
-                        className="flex-1 min-w-[200px] px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-xs"
+                        className="w-full sm:flex-1 min-w-0 px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-xs"
                       />
                       <button
                         type="button"
                         onClick={() => mediationRewrite.trim() && setMediationRewriteDone(true)}
-                        className="px-3.5 py-1.5 rounded-lg bg-[#0F294A] text-white font-bold"
+                        className="px-3.5 py-1.5 rounded-lg bg-[#0F294A] text-white font-bold shrink-0"
                       >
                         {mediationRewriteDone ? "تم التثبيت ✓" : "تأكيد الإعادة"}
                       </button>
@@ -3116,19 +3197,19 @@ export const LessonPlayerModal: React.FC<LessonPlayerModalProps> = ({
 
               <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
                 {[
-                  { label: "الاختبار", val: quizPct },
-                  { label: "النطق", val: pronPct },
-                  { label: "الحوار", val: dialoguePct },
-                  { label: "الكتابة والإملاء", val: Math.round((writingPct + dictationPct) / 2) },
-                  { label: "الوساطة", val: mediationPct },
+                  { label: "الاختبار", val: `${quizPct}%` },
+                  { label: "النطق", val: hasVoicePron ? `${pronPct}%` : "بدون تسجيل صوتي" },
+                  { label: "الحوار", val: `${dialoguePct}%` },
+                  { label: "الكتابة والإملاء", val: `${Math.round((writingPct + dictationPct) / 2)}%` },
+                  { label: "عبّر بطريقتك", val: `${mediationPct}%` },
                 ].map((m) => (
                   <div
                     key={m.label}
                     className="p-3 rounded-xl border border-slate-200 bg-white text-center"
                   >
                     <div className="text-xs text-slate-500">{m.label}</div>
-                    <div className="font-mono-num text-xl font-bold text-[#0F294A] mt-1">
-                      {m.val}%
+                    <div className="font-mono-num text-base sm:text-xl font-bold text-[#0F294A] mt-1">
+                      {m.val}
                     </div>
                   </div>
                 ))}
@@ -3183,28 +3264,32 @@ export const LessonPlayerModal: React.FC<LessonPlayerModalProps> = ({
 
         {/* Bottom Navigation Footer inside Player */}
         {step < 9 && (
-          <div className="px-4 sm:px-6 py-3 border-t border-slate-200 bg-slate-50 flex items-center justify-between gap-3">
+          <div className="px-3.5 sm:px-6 py-3 border-t border-slate-200 bg-slate-50 flex items-center justify-between gap-2">
             <button
               type="button"
               disabled={step === 1 || isRemediationOnly}
-              onClick={() => setStep(getPrevStep(step))}
-              className="min-h-[42px] px-4 py-2 rounded-xl border border-slate-300 bg-white text-xs font-semibold text-slate-700 disabled:opacity-40 flex items-center gap-1.5"
+              onClick={() => {
+                setStepGateNoticeAr(null);
+                setStep(getPrevStep(step));
+              }}
+              className="min-h-[42px] px-3.5 sm:px-4 py-2 rounded-xl border border-slate-300 bg-white text-xs font-semibold text-slate-700 disabled:opacity-40 flex items-center gap-1.5"
             >
-              <ArrowRight className="w-4 h-4" /> الخطوة السابقة
+              <ArrowRight className="w-4 h-4 shrink-0" />
+              <span>الخطوة السابقة</span>
             </button>
 
             <div className="text-xs text-slate-500 hidden sm:block">
-              {STEP_LABELS[step]} ({visibleSteps.indexOf(step) + 1}/{visibleSteps.length})
+              {STEP_LABELS[step]} ({currentVisPos}/{visibleSteps.length})
             </div>
 
             {step !== 4 && (
               <button
                 type="button"
-                onClick={() => setStep(getNextStep(step))}
-                className="min-h-[42px] px-5 py-2 rounded-xl bg-[#0F294A] text-white text-xs font-semibold hover:bg-blue-950 flex items-center gap-1.5"
+                onClick={handleGoNextStep}
+                className="min-h-[42px] px-4 sm:px-5 py-2 rounded-xl bg-[#0F294A] text-white text-xs font-semibold hover:bg-blue-950 flex items-center gap-1.5"
               >
-                <MessageSquare className="w-4 h-4" />
-                {getNextStep(step) === 9 ? "عرض النتيجة النهائية" : "الخطوة التالية"}
+                <MessageSquare className="w-4 h-4 shrink-0" />
+                <span>{getNextStep(step) === 9 ? "عرض النتيجة النهائية" : "الخطوة التالية"}</span>
               </button>
             )}
           </div>

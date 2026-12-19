@@ -645,11 +645,7 @@ export default function App() {
       ),
     }));
     setShowVoiceCheck(false);
-    showToast(
-      !result.hasUK || result.ukHeardClearly === false
-        ? "تم حفظ فحص الصوت: التطبيق يعمل بالصوت الأمريكي مؤقتاً مع توفر خطوات تنزيل البريطاني."
-        : "تم حفظ إعدادات الصوت والسرعة بنجاح (يعمل دون إنترنت من جهازك)."
-    );
+    showToast("تم حفظ إعدادات الصوت الإنجليزي والسرعة بنجاح (يعمل دون إنترنت من جهازك).");
   };
 
   const handleCompleteGrammarDrill = (ruleId: string, passed: boolean) => {
@@ -812,46 +808,58 @@ export default function App() {
   const handlePublishLesson = (lesson: LessonPackage) => {
     const monthMeta = getCurrentMonthMeta();
     const subj = state.subjects.find((s) => s.id === lesson.subjectId);
+    const existingIdx = state.lessons.findIndex((l) => l.id === lesson.id);
     const existingVersions = state.lessons.filter(
-      (l) => l.subjectId === lesson.subjectId && l.titleEn === lesson.titleEn
+      (l) => l.subjectId === lesson.subjectId && l.titleEn === lesson.titleEn && l.id !== lesson.id
     ).length;
-    const version = existingVersions + 1;
-    const headPublisher = isHeadAccount(currentUser);
+    const version = existingIdx >= 0 ? state.lessons[existingIdx].version : existingVersions + 1;
+    const resolvedStatus: "draft" | "published" =
+      lesson.approvalStatus === "draft" ? "draft" : "published";
     const finalLesson: LessonPackage = {
       ...lesson,
       version,
       isDemo: false,
-      reviewedByStaff: headPublisher,
-      approvalStatus: lesson.approvalStatus || (headPublisher ? "published" : "pending_approval"),
+      reviewedByStaff: true,
+      approvalStatus: resolvedStatus,
     };
 
-    const archEntry: ArchiveEntry = {
-      id: `arch-les-${Date.now().toString(36)}`,
-      academicYear: monthMeta.academicYear,
-      year: finalLesson.year,
-      semester: finalLesson.semester,
-      monthKey: monthMeta.key,
-      monthLabelAr: monthMeta.labelAr,
-      subjectId: finalLesson.subjectId,
-      subjectNameAr: subj?.nameEn || "Course",
-      unitOrReportName: `${finalLesson.titleAr} (v${version})`,
-      itemType: "lesson_version",
-      version,
-      authorCode: currentUser.code,
-      authorNameAr: currentUser.nameAr,
-      createdAt: new Date().toISOString(),
-      synced: isOnline,
-      payloadSummaryAr: `وحدة تفاعلية معتمدة منشورة بواسطة ${currentUser.nameAr} (${finalLesson.questions.length} أسئلة).`,
-      lessonSnapshot: finalLesson,
-      isDemo: false,
-    };
+    const archEntry: ArchiveEntry | null =
+      resolvedStatus === "published"
+        ? {
+            id: `arch-les-${Date.now().toString(36)}`,
+            academicYear: monthMeta.academicYear,
+            year: finalLesson.year,
+            semester: finalLesson.semester,
+            monthKey: monthMeta.key,
+            monthLabelAr: monthMeta.labelAr,
+            subjectId: finalLesson.subjectId,
+            subjectNameAr: subj?.nameEn || "Course",
+            unitOrReportName: `${finalLesson.titleAr} (v${version})`,
+            itemType: "lesson_version",
+            version,
+            authorCode: currentUser.code,
+            authorNameAr: currentUser.nameAr,
+            createdAt: new Date().toISOString(),
+            synced: isOnline,
+            payloadSummaryAr: `وحدة تفاعلية منشورة للطلاب بواسطة ${currentUser.nameAr} (${finalLesson.questions.length} أسئلة).`,
+            lessonSnapshot: finalLesson,
+            isDemo: false,
+          }
+        : null;
 
     setState((prev) => ({
       ...prev,
-      lessons: [finalLesson, ...prev.lessons],
-      archiveEntries: [archEntry, ...prev.archiveEntries],
+      lessons:
+        existingIdx >= 0
+          ? prev.lessons.map((l) => (l.id === finalLesson.id ? finalLesson : l))
+          : [finalLesson, ...prev.lessons],
+      archiveEntries: archEntry ? [archEntry, ...prev.archiveEntries] : prev.archiveEntries,
     }));
-    showToast(`تم نشر "${finalLesson.titleAr}" وإضافتها لأرشيف ${monthMeta.labelAr}`);
+    showToast(
+      resolvedStatus === "draft"
+        ? `تم حفظ "${finalLesson.titleAr}" كمسودة (غير ظاهرة للطلاب).`
+        : `تم نشر "${finalLesson.titleAr}" للطلاب وإضافتها لأرشيف ${monthMeta.labelAr}`
+    );
   };
 
   if (!isLoggedIn) {
@@ -929,9 +937,9 @@ export default function App() {
             <div className="w-14 h-14 bg-rose-100 text-rose-600 rounded-2xl flex items-center justify-center mx-auto">
               <ShieldAlert className="w-8 h-8" />
             </div>
-            <h2 className="text-xl font-bold text-slate-900">التطبيق مجمد مؤقتاً</h2>
+            <h2 className="text-xl font-bold text-slate-900">التطبيق متوقف مؤقتاً</h2>
             <p className="text-xs text-slate-600 leading-relaxed">
-              تم تجميد التطبيق كلياً من قبل الإدارة (أ. نبيل الزريقي). يرجى مراجعة إدارة القسم أو العودة لاحقاً.
+              التطبيق متوقف مؤقتاً في الوقت الحالي. يرجى مراجعة إدارة القسم أو العودة لاحقاً.
             </p>
             <button
               type="button"
@@ -1009,7 +1017,6 @@ export default function App() {
                   : currentUser.role === "doctor"
                   ? [
                       { id: "my_subject", label: "مادتي" },
-                      { id: "converter", label: "رفع مادتي" },
                       { id: "analytics", label: "متابعة طلابي" },
                       { id: "account", label: "حسابي" },
                     ]
@@ -1319,16 +1326,52 @@ export default function App() {
               }));
               showToast(`تم حفظ تعديلات "${updatedLesson.titleAr}".`);
             }}
-            onApproveLesson={(lessonId) => {
+            onDeleteLesson={(lessonId) => {
               setState((prev) => ({
                 ...prev,
-                lessons: prev.lessons.map((l) =>
-                  l.id === lessonId
-                    ? { ...l, approvalStatus: "published", reviewedByStaff: true }
-                    : l
-                ),
+                lessons: prev.lessons.filter((l) => l.id !== lessonId),
               }));
-              showToast("تم اعتماد الوحدة ونشرها بنجاح.");
+              showToast("تم حذف المسودة بنجاح.");
+            }}
+            onPublishDraftLesson={(lessonId) => {
+              const target = state.lessons.find((l) => l.id === lessonId);
+              if (!target) return;
+              handlePublishLesson({ ...target, approvalStatus: "published" });
+            }}
+            onAssignLibraryStory={(storyId, subjectId) => {
+              setState((prev) => {
+                const currentList = prev.doctorAssignedLibraryStories || [];
+                const exists = currentList.some(
+                  (a) =>
+                    a.storyId === storyId &&
+                    a.subjectId === subjectId &&
+                    a.doctorCode === currentUser.code
+                );
+                const nextList = exists
+                  ? currentList.filter(
+                      (a) =>
+                        !(
+                          a.storyId === storyId &&
+                          a.subjectId === subjectId &&
+                          a.doctorCode === currentUser.code
+                        )
+                    )
+                  : [
+                      ...currentList,
+                      {
+                        storyId,
+                        subjectId,
+                        doctorCode: currentUser.code,
+                        doctorNameAr: currentUser.nameAr,
+                        assignedAt: new Date().toISOString().slice(0, 10),
+                      },
+                    ];
+                return {
+                  ...prev,
+                  doctorAssignedLibraryStories: nextList,
+                };
+              });
+              showToast("تم تحديث إسناد قصة المكتبة لطلاب مادتك.");
             }}
             onLogout={handleLogout}
             onChangeTab={setStaffTab}
@@ -1344,6 +1387,18 @@ export default function App() {
               setState((prev) => ({
                 ...prev,
                 subjects: [{ ...sub, isDemo: false }, ...prev.subjects],
+                accounts: sub.doctorCode
+                  ? prev.accounts.map((a) =>
+                      a.code === sub.doctorCode
+                        ? {
+                            ...a,
+                            assignedSubjectIds: Array.from(
+                              new Set([...(a.assignedSubjectIds || []), sub.id])
+                            ),
+                          }
+                        : a
+                    )
+                  : prev.accounts,
               }));
               showToast(`تمت إضافة مادة "${sub.nameEn}"`);
             }}
@@ -1351,6 +1406,10 @@ export default function App() {
               setState((prev) => ({
                 ...prev,
                 subjects: prev.subjects.filter((s) => s.id !== subId),
+                accounts: prev.accounts.map((a) => ({
+                  ...a,
+                  assignedSubjectIds: (a.assignedSubjectIds || []).filter((id) => id !== subId),
+                })),
               }));
               showToast("تم حذف المادة.");
             }}
@@ -1358,6 +1417,22 @@ export default function App() {
               setState((prev) => ({
                 ...prev,
                 subjects: prev.subjects.map((s) => (s.id === sub.id ? sub : s)),
+                accounts: prev.accounts.map((a) => {
+                  const curIds = a.assignedSubjectIds || [];
+                  if (a.code === sub.doctorCode) {
+                    return {
+                      ...a,
+                      assignedSubjectIds: curIds.includes(sub.id) ? curIds : [...curIds, sub.id],
+                    };
+                  }
+                  if (curIds.includes(sub.id)) {
+                    return {
+                      ...a,
+                      assignedSubjectIds: curIds.filter((id) => id !== sub.id),
+                    };
+                  }
+                  return a;
+                }),
               }));
               showToast(`تم تحديث مادة "${sub.nameEn}" بنجاح.`);
             }}
@@ -1614,41 +1689,55 @@ export default function App() {
             }}
             onPublishStory={(story) => {
               const monthMeta = getCurrentMonthMeta();
+              const resolvedStatus: "draft" | "published" =
+                story.approvalStatus === "draft" ? "draft" : "published";
               const cleanStory: LessonPackage = {
                 ...story,
                 isDemo: false,
-                approvalStatus: "published",
+                approvalStatus: resolvedStatus,
                 reviewedByStaff: true,
               };
-              const arch: ArchiveEntry = {
-                id: `arch-st-${Date.now().toString(36)}`,
-                academicYear: monthMeta.academicYear,
-                year: cleanStory.year,
-                semester: cleanStory.semester,
-                monthKey: monthMeta.key,
-                monthLabelAr: monthMeta.labelAr,
-                subjectId: cleanStory.subjectId,
-                subjectNameAr: `القصص: ${cleanStory.storySectionAr || "قصص"}`,
-                unitOrReportName: `${cleanStory.titleAr} (${cleanStory.storyCefrRange || cleanStory.cefr})`,
-                itemType: "story_pack",
-                version: 1,
-                authorCode: currentUser.code,
-                authorNameAr: currentUser.nameAr,
-                createdAt: new Date().toISOString(),
-                synced: isOnline,
-                payloadSummaryAr: `قصة مولدة مرة واحدة للجميع (${cleanStory.listeningTargetSeconds}ث · 8 كلمات جديدة · القاعدة: ${cleanStory.targetGrammarLabel || cleanStory.grammarRule.titleAr}).`,
-                lessonSnapshot: cleanStory,
-                isDemo: false,
-              };
-              setState((prev) => ({
-                ...prev,
-                lessons: [cleanStory, ...prev.lessons],
-                unlockedStoryIds: prev.unlockedStoryIds.includes(cleanStory.id)
-                  ? prev.unlockedStoryIds
-                  : [...prev.unlockedStoryIds, cleanStory.id],
-                archiveEntries: [arch, ...prev.archiveEntries],
-              }));
-              showToast(`تم نشر القصة "${cleanStory.titleAr}" لجميع طلاب سنتها وأرشفتها في ${monthMeta.labelAr}`);
+              const arch: ArchiveEntry | null =
+                resolvedStatus === "published"
+                  ? {
+                      id: `arch-st-${Date.now().toString(36)}`,
+                      academicYear: monthMeta.academicYear,
+                      year: cleanStory.year,
+                      semester: cleanStory.semester,
+                      monthKey: monthMeta.key,
+                      monthLabelAr: monthMeta.labelAr,
+                      subjectId: cleanStory.subjectId,
+                      subjectNameAr: `القصص: ${cleanStory.storySectionAr || "قصصي"}`,
+                      unitOrReportName: `${cleanStory.titleAr} (${cleanStory.storyCefrRange || cleanStory.cefr})`,
+                      itemType: "story_pack",
+                      version: 1,
+                      authorCode: currentUser.code,
+                      authorNameAr: currentUser.nameAr,
+                      createdAt: new Date().toISOString(),
+                      synced: isOnline,
+                      payloadSummaryAr: `قصة تفاعلية (${cleanStory.listeningTargetSeconds}ث · ${cleanStory.vocabulary.length} مفردات · القاعدة: ${cleanStory.targetGrammarLabel || cleanStory.grammarRule.titleAr}).`,
+                      lessonSnapshot: cleanStory,
+                      isDemo: false,
+                    }
+                  : null;
+              setState((prev) => {
+                const exists = prev.lessons.some((l) => l.id === cleanStory.id);
+                return {
+                  ...prev,
+                  lessons: exists
+                    ? prev.lessons.map((l) => (l.id === cleanStory.id ? cleanStory : l))
+                    : [cleanStory, ...prev.lessons],
+                  unlockedStoryIds: prev.unlockedStoryIds.includes(cleanStory.id)
+                    ? prev.unlockedStoryIds
+                    : [...prev.unlockedStoryIds, cleanStory.id],
+                  archiveEntries: arch ? [arch, ...prev.archiveEntries] : prev.archiveEntries,
+                };
+              });
+              showToast(
+                resolvedStatus === "draft"
+                  ? `تم حفظ القصة "${cleanStory.titleAr}" كمسودة في قصصي.`
+                  : `تم نشر القصة "${cleanStory.titleAr}" لطلابك وأرشفتها في ${monthMeta.labelAr}`
+              );
             }}
             onCreateManualFolder={(folder: ManualArchiveFolder) => {
               setState((prev) => ({
@@ -1753,25 +1842,17 @@ export default function App() {
             })}
           </div>
         ) : (
-          <div
-            className={`grid h-full w-full items-center ${
-              isHead || currentUser.role === "doctor"
-                ? "grid-cols-4"
-                : "grid-cols-3"
-            }`}
-          >
+          <div className="grid grid-cols-3 h-full w-full items-center">
             {(
               (isHead
                 ? [
                     { id: "manage", label: "شؤون القسم", icon: Settings },
                     { id: "analytics", label: "متابعة طلابي", icon: BarChart3 },
                     { id: "my_subject", label: "مادتي", icon: BookOpen },
-                    { id: "account", label: "حسابي", icon: UserCheck },
                   ]
                 : currentUser.role === "doctor"
                 ? [
                     { id: "my_subject", label: "مادتي", icon: BookOpen },
-                    { id: "converter", label: "رفع مادتي", icon: Sparkles },
                     { id: "analytics", label: "متابعة طلابي", icon: BarChart3 },
                     { id: "account", label: "حسابي", icon: UserCheck },
                   ]
@@ -1895,7 +1976,7 @@ export default function App() {
 
       {/* NON-BLOCKING TOAST */}
       {toastMsg && (
-        <div className="fixed bottom-16 md:bottom-6 left-4 right-4 sm:left-auto sm:right-6 z-50 max-w-md bg-[#0F294A] text-white px-4 py-3 rounded-xl shadow-lg text-xs font-semibold flex items-center justify-between gap-3">
+        <div className="fixed bottom-16 md:bottom-6 left-4 right-4 sm:left-auto sm:right-6 z-40 max-w-md bg-[#0F294A] text-white px-4 py-3 rounded-xl shadow-lg text-xs font-semibold flex items-center justify-between gap-3">
           <span>{toastMsg}</span>
           <button
             type="button"

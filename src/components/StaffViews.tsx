@@ -19,6 +19,7 @@ import {
   LogOut,
   Plus,
   RefreshCw,
+  Search,
   ShieldCheck,
   Sparkles,
   ToggleLeft,
@@ -58,9 +59,12 @@ import { SpeechSpeedMode } from "../services/speechService";
 import {
   computeProfileFromCohortSummary,
   defaultActivityConfig,
+  hydrateLessonPackage,
   scoreToLevelLabelAr,
   SEVEN_SKILL_META,
 } from "../services/learningEngineService";
+
+import { BidiText } from "./BidiText";
 
 export type StaffTab = "my_subject" | "converter" | "analytics" | "manage" | "archive" | "account";
 
@@ -71,6 +75,34 @@ const CEFR_ARABIC_NAMES: Record<CefrLevel, string> = {
   B2: "فوق المتوسط",
   C1: "متقدم",
 };
+
+function SubjectTitleBlock({ sub }: { sub: Pick<Subject, "nameAr" | "nameEn"> }) {
+  return (
+    <div className="min-w-0 space-y-0.5">
+      <div className="text-sm font-bold text-slate-900 leading-snug break-words">
+        <BidiText text={sub.nameAr} />
+      </div>
+      <div className="text-[11px] font-en text-slate-500 leading-snug break-words" dir="ltr">
+        {sub.nameEn}
+      </div>
+    </div>
+  );
+}
+
+function formatShortDate(iso?: string): string {
+  if (!iso) return "اليوم";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso.slice(5, 10) || "—";
+  return iso.slice(5, 10);
+}
+
+function getDaysInactive(iso?: string): number {
+  if (!iso) return 0;
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return 0;
+  const diff = Math.floor((Date.now() - d.getTime()) / (1000 * 60 * 60 * 24));
+  return Math.max(0, diff);
+}
 
 function getUnitArchiveEntries(
   unit: LessonPackage,
@@ -108,7 +140,9 @@ interface StaffViewsProps {
   onPreviewLesson: (lesson: LessonPackage) => void;
   onToggleLessonHidden?: (lessonId: string) => void;
   onUpdateLesson?: (lesson: LessonPackage) => void;
-  onApproveLesson?: (lessonId: string) => void;
+  onDeleteLesson?: (lessonId: string) => void;
+  onPublishDraftLesson?: (lessonId: string) => void;
+  onAssignLibraryStory?: (storyId: string, subjectId: string) => void;
   onAddSubject: (subject: Subject) => void;
   onDeleteSubject: (subjectId: string) => void;
   onUpdateSubject?: (subject: Subject) => void;
@@ -150,7 +184,9 @@ export const StaffViews: React.FC<StaffViewsProps> = ({
   onPreviewLesson,
   onToggleLessonHidden,
   onUpdateLesson,
-  onApproveLesson,
+  onDeleteLesson,
+  onPublishDraftLesson,
+  onAssignLibraryStory,
   onAddSubject,
   onDeleteSubject,
   onUpdateSubject,
@@ -164,6 +200,7 @@ export const StaffViews: React.FC<StaffViewsProps> = ({
   onPromoteCohort,
   onUpdateFontScale,
   onUpdateSpeechSpeed,
+  onPublishStory,
   onToggleAppFreeze,
   onLogout,
   onChangeTab,
@@ -176,7 +213,7 @@ export const StaffViews: React.FC<StaffViewsProps> = ({
   const isDoctor = user.role === "doctor" && !isHead;
 
   // Independent sub-tabs (NO stacked long scroll)
-  const [analyticsSubTab, setAnalyticsSubTab] = useState<"overview" | "errors" | "students">("overview");
+  const [analyticsSubTab, setAnalyticsSubTab] = useState<"overview" | "errors" | "students">("students");
   const [manageSubTab, setManageSubTab] = useState<"subjects_doctors" | "codes" | "roster">("subjects_doctors");
 
   // Doctor / Analytics Top Subject Selector
@@ -191,6 +228,20 @@ export const StaffViews: React.FC<StaffViewsProps> = ({
   const [editLessonPassage, setEditLessonPassage] = useState("");
   const [editLessonAttempts, setEditLessonAttempts] = useState<number>(2);
   const [expandedStudentSkillCode, setExpandedStudentSkillCode] = useState<string | null>(null);
+  const [studentSearchQuery, setStudentSearchQuery] = useState("");
+  const [studentAlertFilter, setStudentAlertFilter] = useState<"all" | "alerts">("all");
+
+  // Story Creator inside مادتي + Library Assign state
+  const [showStoryCreator, setShowStoryCreator] = useState(false);
+  const [storySubjectId, setStorySubjectId] = useState("");
+  const [storyTitleAr, setStoryTitleAr] = useState("");
+  const [storyTitleEn, setStoryTitleEn] = useState("");
+  const [storyCefr, setStoryCefr] = useState<CefrLevel>("A2");
+  const [storyGrammar, setStoryGrammar] = useState("Past Simple");
+  const [storyVocabText, setStoryVocabText] = useState("");
+  const [storyRawText, setStoryRawText] = useState("");
+  const [storyGraded, setStoryGraded] = useState(false);
+  const [assigningLibStoryId, setAssigningLibStoryId] = useState<string | null>(null);
 
   // Filters
   const [filterYear, setFilterYear] = useState<string>("all");
@@ -316,6 +367,213 @@ export const StaffViews: React.FC<StaffViewsProps> = ({
       return true;
     });
   }, [state.cohortStudents, isDoctor, activeStaffSubject, doctorScopePairs, filterYear, filterSemester]);
+
+  const filteredVisibleCohort = useMemo(() => {
+    const q = studentSearchQuery.trim().toLowerCase();
+    return visibleCohort.filter((st) => {
+      if (q && !st.nameAr.toLowerCase().includes(q) && !st.code.toLowerCase().includes(q)) {
+        return false;
+      }
+      if (studentAlertFilter === "alerts") {
+        const struggling = st.avgScore < 75 || st.completionPct < 50;
+        const inactive = getDaysInactive(st.lastActiveDate) >= 5;
+        return struggling || inactive;
+      }
+      return true;
+    });
+  }, [visibleCohort, studentSearchQuery, studentAlertFilter]);
+
+  const alertCounts = useMemo(() => {
+    let struggling = 0;
+    let inactive = 0;
+    for (const st of visibleCohort) {
+      if (st.avgScore < 75 || st.completionPct < 50) struggling++;
+      if (getDaysInactive(st.lastActiveDate) >= 5) inactive++;
+    }
+    return { struggling, inactive };
+  }, [visibleCohort]);
+
+  // Doctor own stories vs built-in EnglishLab library stories
+  const doctorOwnStories = useMemo(() => {
+    const mySubIds = new Set(myTeachingSubjects.map((s) => s.id));
+    return state.lessons.filter(
+      (l) =>
+        l.kind === "story" &&
+        !isDemoLesson(l) &&
+        (l.authorCode === user.code || mySubIds.has(l.subjectId))
+    );
+  }, [state.lessons, myTeachingSubjects, user.code]);
+
+  const libraryStories = useMemo(() => {
+    return state.lessons.filter((l) => l.kind === "story" && isDemoLesson(l));
+  }, [state.lessons]);
+
+  const handleStoryFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === "string") {
+        setStoryRawText(reader.result.slice(0, 6000));
+        onNotify(`تم تحميل نص القصة من "${file.name}".`);
+      }
+    };
+    reader.readAsText(file);
+    e.target.value = "";
+  };
+
+  const handleSaveDoctorStory = (status: "draft" | "published") => {
+    const targetSub =
+      myTeachingSubjects.find((s) => s.id === storySubjectId) || myTeachingSubjects[0];
+    if (!targetSub) {
+      onNotify("اختر مادة أولاً من موادك المسندة.");
+      return;
+    }
+    if (geminiRemaining <= 0) {
+      onNotify("انتهى رصيد الإنشاء اليومي (5 من 5). يتجدد غداً تلقائياً.");
+      return;
+    }
+    const cleanBody = storyRawText.trim();
+    if (cleanBody.length < 20) {
+      onNotify("أدخل نص القصة (20 حرفاً على الأقل) أو ارفع ملف القصة.");
+      return;
+    }
+    const sentences = cleanBody
+      .replace(/\n+/g, " ")
+      .split(/(?<=[.!?])\s+/)
+      .map((s) => s.trim())
+      .filter((s) => s.length >= 6);
+    const safeSentences =
+      sentences.length > 0 ? sentences : [cleanBody, "Students reflect on the main message carefully."];
+    const parsedVocabWords = storyVocabText
+      .split(/[,،\n]+/)
+      .map((w) => w.trim())
+      .filter(Boolean);
+    const autoWords = Array.from(
+      new Set(
+        cleanBody
+          .split(/\s+/)
+          .map((w) => w.replace(/[^a-zA-Z-]/g, ""))
+          .filter((w) => w.length >= 5)
+      )
+    );
+    const vocabList = (parsedVocabWords.length > 0 ? parsedVocabWords : autoWords)
+      .slice(0, 8)
+      .map((w, idx) => ({
+        id: `sv-${Date.now().toString(36)}-${idx}`,
+        word: w,
+        ipa: `/${w.toLowerCase()}/`,
+        partOfSpeech: "word",
+        arabicMeaning: "كلمة مستهدفة في القصة",
+        example: safeSentences[idx % safeSentences.length] || cleanBody.slice(0, 100),
+      }));
+
+    const titleAr = storyTitleAr.trim() || `قصة: ${targetSub.nameAr}`;
+    const titleEn = storyTitleEn.trim() || `${targetSub.nameEn} Short Story`;
+    const newId = `story-custom-${Date.now().toString(36)}`;
+
+    const builtStory = hydrateLessonPackage({
+      id: newId,
+      kind: "story",
+      subjectId: targetSub.id,
+      storySection: "course_sim",
+      storySectionAr: `قصة مخصصة · ${targetSub.nameAr}`,
+      storyCefrRange: storyCefr,
+      vocabRangeLabel: `${vocabList.length} كلمات جديدة`,
+      targetGrammarLabel: storyGrammar.trim() || "Past Simple",
+      unitNumber: doctorOwnStories.length + 1,
+      year: targetSub.year,
+      semester: targetSub.semester,
+      titleEn,
+      titleAr,
+      cefr: storyCefr,
+      estimatedMinutes: 8,
+      listeningTargetSeconds: 60,
+      dialogueTargetMinutes: 2,
+      authorCode: user.code,
+      authorNameAr: user.nameAr,
+      publishedAt: new Date().toISOString().slice(0, 10),
+      version: 1,
+      bundleSizeKb: Math.max(18, Math.round(cleanBody.length / 40)),
+      rawSourceText: cleanBody,
+      listeningPassage: cleanBody,
+      listeningSentences: safeSentences,
+      vocabulary:
+        vocabList.length > 0
+          ? vocabList
+          : [
+              {
+                id: `sv-${Date.now().toString(36)}-0`,
+                word: "story",
+                ipa: "/ˈstɔːri/",
+                partOfSpeech: "noun",
+                arabicMeaning: "قصة",
+                example: safeSentences[0],
+              },
+            ],
+      grammarRule: {
+        titleAr: `قاعدة القصة: ${storyGrammar.trim() || "Past Simple"}`,
+        formulaEn: storyGrammar.trim() || "Subject + Verb",
+        explanationAr: `توظف القصة قاعدة (${storyGrammar.trim() || "Past Simple"}) داخل أحداث واضحة لتثبيت الفهم.`,
+        examples: [safeSentences[0], safeSentences[1] || safeSentences[0]],
+      },
+      readyPhrases: [
+        { en: "In the beginning of the story,", ar: "في بداية القصة" },
+        { en: "The main idea is that", ar: "الفكرة الرئيسية هي أن" },
+      ],
+      dialogue: [
+        {
+          id: "d1",
+          role: "A",
+          speakerName: "زميل الدراسة",
+          en: `What happened in "${titleEn}"?`,
+          ar: `ماذا حدث في قصة "${titleAr}"؟`,
+        },
+        {
+          id: "d2",
+          role: "B",
+          speakerName: "أنت",
+          en: safeSentences[0],
+          ar: "عبّر عن بداية القصة بوضوح.",
+        },
+      ],
+      summaryPromptEn: `Retell "${titleEn}" in two clear sentences.`,
+      summaryPromptAr: "لخّص أحداث القصة بجملتين من أسلوبك.",
+      questions: [
+        {
+          id: `sq-${Date.now().toString(36)}-1`,
+          type: "mcq",
+          difficulty: "easy",
+          errorCategory: "listening",
+          skillTagAr: "فهم",
+          promptEn: `What is the main topic of "${titleEn}"?`,
+          promptAr: `ما الفكرة الأساسية في قصة "${titleAr}"؟`,
+          options: [safeSentences[0].slice(0, 65), "Unrelated mathematical formula", "Silent sports rules", "Empty list"],
+          correctAnswer: safeSentences[0].slice(0, 65),
+          hintAr: "راجع الجملة الأولى من القصة.",
+          explanationAr: "تعرض الجملة الأولى محور أحداث القصة مباشرة.",
+          similarQuestion: {
+            promptEn: `Which level does this story target?`,
+            options: [storyCefr, "C2"],
+            correctAnswer: storyCefr,
+            explanationAr: `المستوى المستهدف هو ${storyCefr}.`,
+          },
+        },
+      ],
+      approvalStatus: status,
+      reviewedByStaff: true,
+      isDemo: false,
+      storyGraded,
+    });
+
+    onConsumeGeminiQuota();
+    onPublishStory(builtStory);
+    setShowStoryCreator(false);
+    setStoryTitleAr("");
+    setStoryTitleEn("");
+    setStoryVocabText("");
+    setStoryRawText("");
+  };
 
   const cohortAverages = useMemo(() => {
     if (visibleCohort.length === 0) {
@@ -572,17 +830,179 @@ export const StaffViews: React.FC<StaffViewsProps> = ({
                     : "المواد المسندة إليك والوحدات والقصص والملفات الخاصة بها"}
                 </p>
               </div>
-              {onChangeTab && (
-                <button
-                  type="button"
-                  onClick={() => onChangeTab("converter")}
-                  className="min-h-[40px] px-4 py-2 rounded-xl bg-emerald-700 text-white text-xs font-bold hover:bg-emerald-800 flex items-center gap-1.5 shrink-0"
-                >
-                  <Upload className="w-4 h-4" />
-                  رفع مادتي
-                </button>
-              )}
+              <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto min-w-0">
+                <span className="max-w-full text-[11px] font-bold text-[#0F294A] bg-slate-100 px-3 py-1.5 rounded-xl tabular-nums leading-snug">
+                  وحدات وقصص يمكنك إنشاؤها اليوم: <strong>{geminiRemaining} من 5</strong>
+                </span>
+                {myTeachingSubjects.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (!storySubjectId && myTeachingSubjects[0]) {
+                        setStorySubjectId(myTeachingSubjects[0].id);
+                      }
+                      setShowStoryCreator((v) => !v);
+                    }}
+                    className="min-h-[40px] px-3.5 py-2 rounded-xl bg-[#0F294A] text-white text-xs font-bold hover:bg-blue-950 flex items-center gap-1.5"
+                  >
+                    <Plus className="w-4 h-4 shrink-0" />
+                    <span>إنشاء قصة</span>
+                  </button>
+                )}
+                {onChangeTab && (
+                  <button
+                    type="button"
+                    onClick={() => onChangeTab("converter")}
+                    className="min-h-[40px] px-4 py-2 rounded-xl bg-emerald-700 text-white text-xs font-bold hover:bg-emerald-800 flex items-center gap-1.5"
+                  >
+                    <Upload className="w-4 h-4 shrink-0" />
+                    <span>رفع مادتي</span>
+                  </button>
+                )}
+              </div>
             </div>
+
+            {showStoryCreator && myTeachingSubjects.length > 0 && (
+              <div className="p-4 rounded-2xl border border-emerald-200 bg-emerald-50/40 space-y-3 text-right min-w-0">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="text-sm font-bold text-[#0F294A] flex items-center gap-1.5">
+                    <Sparkles className="w-4 h-4 text-emerald-700" />
+                    إنشاء قصة تفاعلية جديدة لطلابك (تظهر في قسم قصصي)
+                  </div>
+                  <span className="text-[11px] font-bold text-slate-600 tabular-nums">
+                    وحدات وقصص يمكنك إنشاؤها اليوم: {geminiRemaining} من 5
+                  </span>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5 text-xs">
+                  <div>
+                    <label className="block font-bold text-slate-700 mb-1">المادة المسندة</label>
+                    <select
+                      value={storySubjectId || myTeachingSubjects[0]?.id || ""}
+                      onChange={(e) => setStorySubjectId(e.target.value)}
+                      className="w-full p-2.5 rounded-xl border border-slate-300 bg-white font-bold"
+                    >
+                      {myTeachingSubjects.map((s) => (
+                        <option key={s.id} value={s.id}>
+                          {s.nameAr} — {YEAR_LABELS[s.year]}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block font-bold text-slate-700 mb-1">المستوى</label>
+                    <select
+                      value={storyCefr}
+                      onChange={(e) => setStoryCefr(e.target.value as CefrLevel)}
+                      className="w-full p-2.5 rounded-xl border border-slate-300 bg-white font-bold"
+                    >
+                      <option value="A1">مبتدئ (A1)</option>
+                      <option value="A2">مبتدئ متقدم (A2)</option>
+                      <option value="B1">متوسط (B1)</option>
+                      <option value="B2">فوق المتوسط (B2)</option>
+                      <option value="C1">متقدم (C1)</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block font-bold text-slate-700 mb-1">القاعدة المستهدفة</label>
+                    <input
+                      type="text"
+                      value={storyGrammar}
+                      onChange={(e) => setStoryGrammar(e.target.value)}
+                      placeholder="مثال: Past Simple"
+                      className="w-full p-2.5 rounded-xl border border-slate-300 bg-white font-en"
+                      dir="ltr"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-bold text-slate-700 mb-1">عنوان القصة بالعربية</label>
+                    <input
+                      type="text"
+                      value={storyTitleAr}
+                      onChange={(e) => setStoryTitleAr(e.target.value)}
+                      placeholder="مثال: رحلة البحث عن المخطوطة"
+                      className="w-full p-2.5 rounded-xl border border-slate-300 bg-white"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-bold text-slate-700 mb-1">عنوان القصة بالإنجليزية</label>
+                    <input
+                      type="text"
+                      value={storyTitleEn}
+                      onChange={(e) => setStoryTitleEn(e.target.value)}
+                      placeholder="The Search for the Manuscript"
+                      className="w-full p-2.5 rounded-xl border border-slate-300 bg-white font-en"
+                      dir="ltr"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-bold text-slate-700 mb-1">مفردات جديدة (مفصولة بفاصلة)</label>
+                    <input
+                      type="text"
+                      value={storyVocabText}
+                      onChange={(e) => setStoryVocabText(e.target.value)}
+                      placeholder="manuscript, archive, curious"
+                      className="w-full p-2.5 rounded-xl border border-slate-300 bg-white font-en"
+                      dir="ltr"
+                    />
+                  </div>
+                </div>
+                <div className="space-y-1.5 text-xs">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <label className="font-bold text-slate-700">نص القصة بالإنجليزية (أو ارفع ملفاً):</label>
+                    <label className="cursor-pointer px-3 py-1 rounded-lg border border-slate-300 bg-white font-bold text-[#0F294A] hover:bg-slate-50 inline-flex items-center gap-1">
+                      <Upload className="w-3.5 h-3.5" />
+                      رفع ملف القصة
+                      <input
+                        type="file"
+                        accept=".txt,.md,.doc,.docx,.pdf"
+                        onChange={handleStoryFileUpload}
+                        className="hidden"
+                      />
+                    </label>
+                  </div>
+                  <textarea
+                    rows={4}
+                    value={storyRawText}
+                    onChange={(e) => setStoryRawText(e.target.value)}
+                    placeholder="Write or paste the English story text here..."
+                    className="w-full p-3 rounded-xl border border-slate-300 bg-white font-en text-xs"
+                    dir="ltr"
+                  />
+                </div>
+                <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+                  <label className="inline-flex items-center gap-2 text-xs font-bold text-slate-700 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={storyGraded}
+                      onChange={(e) => setStoryGraded(e.target.checked)}
+                      className="rounded border-slate-300"
+                    />
+                    تُحتسب في درجات الطالب (بدلاً من التدريب الحر)
+                  </label>
+                  <div className="flex flex-col items-end gap-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => handleSaveDoctorStory("draft")}
+                        className="px-4 py-2 rounded-xl border border-slate-300 bg-white text-slate-800 text-xs font-bold hover:bg-slate-100"
+                      >
+                        حفظ مسودة
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleSaveDoctorStory("published")}
+                        className="px-4 py-2 rounded-xl bg-emerald-700 text-white text-xs font-bold hover:bg-emerald-800"
+                      >
+                        نشر للطلاب
+                      </button>
+                    </div>
+                    <span className="text-[11px] text-slate-500">
+                      كل وحدة أو قصة تنقص من رصيد اليوم ويتجدد غداً
+                    </span>
+                  </div>
+                </div>
+              </div>
+            )}
 
             {/* Top Subject Selector (when Doctor/Head teaches 1+ subjects) */}
             {myTeachingSubjects.length > 0 && (
@@ -614,7 +1034,7 @@ export const StaffViews: React.FC<StaffViewsProps> = ({
                 </div>
                 <p className="text-slate-500">
                   {isHead
-                    ? "تظهر هنا المواد التي تدرّسها أنت فقط. يمكنك إسناد مادة لنفسك من شؤون القسم ← المواد والدكاترة، بينما تظهر جميع مواد القسم في شؤون القسم للاطلاع والاعتماد."
+                    ? "تظهر هنا المواد التي تدرّسها أنت فقط. يمكنك إسناد مادة لنفسك من شؤون القسم ← المواد والدكاترة، بينما تظهر جميع مواد القسم في شؤون القسم للاطلاع والمتابعة."
                     : "تواصل مع رئيس القسم لتعيين مادتك."}
                 </p>
               </div>
@@ -622,9 +1042,6 @@ export const StaffViews: React.FC<StaffViewsProps> = ({
               filteredMySubjects.map((sub) => {
                 const subLessons = state.lessons.filter(
                   (l) => l.kind === "curriculum" && l.subjectId === sub.id
-                );
-                const subStories = state.lessons.filter(
-                  (l) => l.kind === "story" && l.subjectId === sub.id
                 );
                 const isOpen =
                   expandedMySubId === sub.id || filteredMySubjects.length === 1;
@@ -640,9 +1057,9 @@ export const StaffViews: React.FC<StaffViewsProps> = ({
                       onClick={() => setExpandedMySubId(isOpen ? null : sub.id)}
                       className="w-full flex items-center justify-between text-right gap-3 min-w-0"
                     >
-                      <div className="min-w-0 flex-1">
-                        <div className="text-sm font-bold text-slate-900 flex flex-wrap items-center gap-1.5">
-                          <span className="truncate">{sub.nameAr} ({sub.nameEn})</span>
+                      <div className="min-w-0 flex-1 space-y-0.5">
+                        <div className="flex flex-wrap items-start gap-2">
+                          <SubjectTitleBlock sub={sub} />
                           {demoSub && (
                             <span className="px-2 py-0.5 rounded-md bg-amber-100 text-amber-900 text-[10px] font-bold shrink-0">
                               بيانات تجريبية
@@ -739,11 +1156,7 @@ export const StaffViews: React.FC<StaffViewsProps> = ({
                                             الحالة:{" "}
                                             <span
                                               className={`font-bold ${
-                                                statusLabel === "منشورة"
-                                                  ? "text-emerald-700"
-                                                  : statusLabel === "بانتظار الاعتماد"
-                                                  ? "text-amber-700"
-                                                  : "text-slate-700"
+                                                statusLabel === "منشورة" ? "text-emerald-700" : "text-slate-700"
                                               }`}
                                             >
                                               {statusLabel}
@@ -752,7 +1165,27 @@ export const StaffViews: React.FC<StaffViewsProps> = ({
                                         </div>
                                       </div>
 
-                                      <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                                      <div className="flex flex-wrap items-center gap-1.5 w-full sm:w-auto min-w-0">
+                                        {les.approvalStatus === "draft" && onPublishDraftLesson && (
+                                          <button
+                                            type="button"
+                                            onClick={() => onPublishDraftLesson(les.id)}
+                                            className="px-2.5 py-1.5 rounded-lg bg-emerald-700 text-white font-bold flex items-center gap-1"
+                                          >
+                                            <CheckCircle2 className="w-3.5 h-3.5" />
+                                            نشر للطلاب
+                                          </button>
+                                        )}
+                                        {les.approvalStatus === "draft" && onDeleteLesson && (
+                                          <button
+                                            type="button"
+                                            onClick={() => onDeleteLesson(les.id)}
+                                            className="px-2.5 py-1.5 rounded-lg border border-rose-200 bg-white text-rose-700 font-semibold flex items-center gap-1"
+                                          >
+                                            <Trash2 className="w-3.5 h-3.5" />
+                                            حذف المسودة
+                                          </button>
+                                        )}
                                         {onToggleLessonHidden && (
                                           <button
                                             type="button"
@@ -835,7 +1268,7 @@ export const StaffViews: React.FC<StaffViewsProps> = ({
                                                 { k: "enableGraduatedWriting" as const, l: "الكتابة المتدرجة" },
                                                 { k: "enableDictation" as const, l: "الإملاء المسموع" },
                                                 { k: "enableInteractiveDialogue" as const, l: "الحوار التفاعلي" },
-                                                { k: "enableMediation" as const, l: "الوساطة" },
+                                                { k: "enableMediation" as const, l: "عبّر بطريقتك" },
                                               ].map((it) => (
                                                 <button
                                                   key={it.k}
@@ -952,169 +1385,347 @@ export const StaffViews: React.FC<StaffViewsProps> = ({
                           </div>
                         )}
 
-                        {/* Subject Stories Management (تعديل + إظهار/إخفاء + تفعيل/تعطيل الدرجة) */}
-                        {subStories.length > 0 && (
-                          <div className="space-y-2 pt-2 border-t border-slate-100">
-                            <div className="text-xs font-bold text-[#0F294A] flex items-center gap-1.5">
-                              <Sparkles className="w-4 h-4 text-emerald-700" />
-                              قصص المادة ({subStories.length}):
-                            </div>
-                            <div className="space-y-2">
-                              {subStories.map((st) => {
-                                const isEditingStory = editingLessonId === st.id;
-                                return (
-                                  <div
-                                    key={st.id}
-                                    className="p-3 rounded-xl border border-slate-200 bg-slate-50/70 space-y-2 text-xs"
-                                  >
-                                    <div className="flex flex-wrap items-center justify-between gap-2">
-                                      <div className="min-w-0">
-                                        <div className="font-bold text-slate-900 flex flex-wrap items-center gap-2">
-                                          <span>{st.titleAr}</span>
-                                          {isDemoLesson(st) && (
-                                            <span className="px-2 py-0.5 rounded bg-amber-100 text-amber-900 text-[10px] font-bold">
-                                              بيانات تجريبية
-                                            </span>
-                                          )}
-                                          <span
-                                            className={`px-2 py-0.5 rounded text-[10px] font-bold ${
-                                              st.storyGraded
-                                                ? "bg-emerald-100 text-emerald-800"
-                                                : "bg-slate-200 text-slate-700"
-                                            }`}
-                                          >
-                                            {st.storyGraded ? "تدخل كشف الدرجات" : "تدريب بلا درجة"}
-                                          </span>
-                                          {st.hiddenByStaff && (
-                                            <span className="px-2 py-0.5 rounded bg-amber-100 text-amber-900 text-[10px] font-bold">
-                                              مخفية
-                                            </span>
-                                          )}
-                                        </div>
-                                      </div>
-
-                                      <div className="flex flex-wrap items-center gap-1.5">
-                                        {onUpdateLesson && (
-                                          <button
-                                            type="button"
-                                            onClick={() =>
-                                              onUpdateLesson({
-                                                ...st,
-                                                storyGraded: !st.storyGraded,
-                                              })
-                                            }
-                                            className={`px-2.5 py-1.5 rounded-lg border font-semibold ${
-                                              st.storyGraded
-                                                ? "border-emerald-300 bg-emerald-50 text-emerald-800"
-                                                : "border-slate-300 bg-white text-slate-700"
-                                            }`}
-                                          >
-                                            {st.storyGraded ? "إلغاء الدرجة" : "تفعيل الدرجة"}
-                                          </button>
-                                        )}
-                                        {onToggleLessonHidden && (
-                                          <button
-                                            type="button"
-                                            onClick={() => onToggleLessonHidden(st.id)}
-                                            className="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-slate-700 font-semibold"
-                                          >
-                                            {st.hiddenByStaff ? "تفعيل" : "إخفاء"}
-                                          </button>
-                                        )}
-                                        {onUpdateLesson && (
-                                          <button
-                                            type="button"
-                                            onClick={() => {
-                                              if (isEditingStory) {
-                                                setEditingLessonId(null);
-                                              } else {
-                                                setEditingLessonId(st.id);
-                                                setEditLessonTitleAr(st.titleAr);
-                                                setEditLessonPassage(st.listeningPassage);
-                                                setEditLessonAttempts(st.maxQuizAttempts ?? 2);
-                                              }
-                                            }}
-                                            className="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-slate-700 font-semibold"
-                                          >
-                                            {isEditingStory ? "إلغاء" : "تعديل"}
-                                          </button>
-                                        )}
-                                      </div>
-                                    </div>
-
-                                    {isEditingStory && onUpdateLesson && (() => {
-                                      const cfg = defaultActivityConfig(st);
-                                      return (
-                                        <div className="p-3 rounded-xl bg-white border border-slate-200 space-y-2">
-                                          <input
-                                            type="text"
-                                            value={editLessonTitleAr}
-                                            onChange={(e) => setEditLessonTitleAr(e.target.value)}
-                                            className="w-full p-2 rounded-lg border border-slate-300 text-xs font-bold"
-                                          />
-                                          <textarea
-                                            rows={3}
-                                            value={editLessonPassage}
-                                            onChange={(e) => setEditLessonPassage(e.target.value)}
-                                            className="w-full p-2 rounded-lg border border-slate-300 font-en text-xs"
-                                            dir="ltr"
-                                          />
-                                          <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
-                                            {[
-                                              { k: "enableGraduatedWriting" as const, l: "الكتابة" },
-                                              { k: "enableDictation" as const, l: "الإملاء" },
-                                              { k: "enableInteractiveDialogue" as const, l: "تمثيل القصة" },
-                                              { k: "enableMediation" as const, l: "نقل القصة" },
-                                            ].map((it) => (
-                                              <button
-                                                key={it.k}
-                                                type="button"
-                                                onClick={() =>
-                                                  onUpdateLesson({
-                                                    ...st,
-                                                    activityConfig: { ...cfg, [it.k]: !cfg[it.k] },
-                                                  })
-                                                }
-                                                className={`px-2 py-1.5 rounded-lg border text-[11px] font-bold ${
-                                                  cfg[it.k]
-                                                    ? "bg-emerald-50 border-emerald-300 text-emerald-900"
-                                                    : "bg-white border-slate-200 text-slate-500"
-                                                }`}
-                                              >
-                                                {it.l}: {cfg[it.k] ? "مفعّل" : "مطفأ"}
-                                              </button>
-                                            ))}
-                                          </div>
-                                          <button
-                                            type="button"
-                                            onClick={() => {
-                                              onUpdateLesson({
-                                                ...st,
-                                                titleAr: editLessonTitleAr.trim() || st.titleAr,
-                                                listeningPassage:
-                                                  editLessonPassage.trim() || st.listeningPassage,
-                                              });
-                                              setEditingLessonId(null);
-                                            }}
-                                            className="px-4 py-1.5 rounded-lg bg-emerald-700 text-white font-bold"
-                                          >
-                                            حفظ القصة
-                                          </button>
-                                        </div>
-                                      );
-                                    })()}
-                                  </div>
-                                );
-                              })}
-                            </div>
-                          </div>
-                        )}
                       </div>
                     )}
                   </div>
                 );
               })
             )}
+          </div>
+
+          {/* Separated Stories Sections for Doctor / Teaching Staff */}
+          <div className="grid grid-cols-1 gap-4 min-w-0">
+            {/* Section A: قصصي (Doctor's Own Stories) */}
+            <div className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 space-y-3 min-w-0">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-base font-bold text-[#0F294A] flex items-center gap-2">
+                    <Sparkles className="w-4 h-4 text-emerald-700" />
+                    أ- قصصي ({doctorOwnStories.length})
+                  </h3>
+                  <p className="text-[11px] text-slate-500 mt-0.5">
+                    القصص التي أنشأتها أنت لطلابك — يمكنك تعديلها، إخفاؤها، حذف المسودة، أو نشرها مباشرة.
+                  </p>
+                </div>
+              </div>
+
+              {doctorOwnStories.length === 0 ? (
+                <div className="p-4 rounded-xl border border-dashed border-slate-300 bg-slate-50 text-xs text-slate-500 text-center">
+                  لم تنشئ أي قصة خاصة بك بعد. استخدم زر «+ إنشاء قصة» بالأعلى لإضافة أول قصة لطلابك.
+                </div>
+              ) : (
+                <div className="space-y-2.5 min-w-0">
+                  {doctorOwnStories.map((st) => {
+                    const isEditingStory = editingLessonId === st.id;
+                    const statusLabel = getLessonStatusLabelAr(st);
+                    const subRef = state.subjects.find((s) => s.id === st.subjectId);
+                    return (
+                      <div
+                        key={st.id}
+                        className={`p-3.5 rounded-xl border space-y-2 text-xs min-w-0 ${
+                          st.hiddenByStaff
+                            ? "border-amber-300 bg-amber-50/40"
+                            : "border-slate-200 bg-slate-50/70"
+                        }`}
+                      >
+                        <div className="flex flex-wrap items-start justify-between gap-2 min-w-0">
+                          <div className="min-w-0 flex-1 space-y-1">
+                            <div className="font-bold text-slate-900 flex flex-wrap items-center gap-1.5">
+                              <span>{st.titleAr}</span>
+                              {subRef && (
+                                <span className="px-2 py-0.5 rounded bg-slate-200 text-slate-800 text-[10px] font-bold">
+                                  {subRef.nameAr}
+                                </span>
+                              )}
+                              <span
+                                className={`px-2 py-0.5 rounded text-[10px] font-bold ${
+                                  st.storyGraded
+                                    ? "bg-emerald-100 text-emerald-800"
+                                    : "bg-slate-200 text-slate-700"
+                                }`}
+                              >
+                                {st.storyGraded ? "تدخل كشف الدرجات" : "تدريب بلا درجة"}
+                              </span>
+                              {st.hiddenByStaff && (
+                                <span className="px-2 py-0.5 rounded bg-amber-100 text-amber-900 text-[10px] font-bold">
+                                  مخفية عن الطلاب
+                                </span>
+                              )}
+                            </div>
+                            <div className="text-[11px] font-en text-slate-500" dir="ltr">
+                              {st.titleEn}
+                            </div>
+                            <div className="text-[11px] text-slate-600 font-semibold flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
+                              <span>رفعها: {st.authorNameAr || user.nameAr}</span>
+                              <span>·</span>
+                              <span>
+                                بتاريخ: <span className="font-mono-num">{st.publishedAt || "—"}</span>
+                              </span>
+                              <span>·</span>
+                              <span>
+                                الحالة:{" "}
+                                <span
+                                  className={`font-bold ${
+                                    statusLabel === "منشورة" ? "text-emerald-700" : "text-slate-700"
+                                  }`}
+                                >
+                                  {statusLabel}
+                                </span>
+                              </span>
+                            </div>
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-1.5 w-full sm:w-auto min-w-0">
+                            {st.approvalStatus === "draft" && onPublishDraftLesson && (
+                              <button
+                                type="button"
+                                onClick={() => onPublishDraftLesson(st.id)}
+                                className="px-2.5 py-1.5 rounded-lg bg-emerald-700 text-white font-bold"
+                              >
+                                نشر للطلاب
+                              </button>
+                            )}
+                            {st.approvalStatus === "draft" && onDeleteLesson && (
+                              <button
+                                type="button"
+                                onClick={() => onDeleteLesson(st.id)}
+                                className="px-2.5 py-1.5 rounded-lg border border-rose-200 bg-white text-rose-700 font-semibold"
+                              >
+                                حذف المسودة
+                              </button>
+                            )}
+                            {onUpdateLesson && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  onUpdateLesson({
+                                    ...st,
+                                    storyGraded: !st.storyGraded,
+                                  })
+                                }
+                                className={`px-2.5 py-1.5 rounded-lg border font-semibold ${
+                                  st.storyGraded
+                                    ? "border-emerald-300 bg-emerald-50 text-emerald-800"
+                                    : "border-slate-300 bg-white text-slate-700"
+                                }`}
+                              >
+                                {st.storyGraded ? "إلغاء الدرجة" : "تفعيل الدرجة"}
+                              </button>
+                            )}
+                            {onToggleLessonHidden && (
+                              <button
+                                type="button"
+                                onClick={() => onToggleLessonHidden(st.id)}
+                                className="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-slate-700 font-semibold"
+                              >
+                                {st.hiddenByStaff ? "إظهار" : "إخفاء"}
+                              </button>
+                            )}
+                            {onUpdateLesson && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  if (isEditingStory) {
+                                    setEditingLessonId(null);
+                                  } else {
+                                    setEditingLessonId(st.id);
+                                    setEditLessonTitleAr(st.titleAr);
+                                    setEditLessonPassage(st.listeningPassage);
+                                    setEditLessonAttempts(st.maxQuizAttempts ?? 2);
+                                  }
+                                }}
+                                className="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-slate-700 font-semibold"
+                              >
+                                {isEditingStory ? "إلغاء" : "تعديل"}
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => onPreviewLesson(st)}
+                              className="px-2.5 py-1.5 rounded-lg bg-[#0F294A] text-white font-semibold flex items-center gap-1"
+                            >
+                              <Eye className="w-3.5 h-3.5" />
+                              معاينة
+                            </button>
+                          </div>
+                        </div>
+
+                        {isEditingStory && onUpdateLesson && (() => {
+                          const cfg = defaultActivityConfig(st);
+                          return (
+                            <div className="p-3 rounded-xl bg-white border border-slate-200 space-y-2">
+                              <input
+                                type="text"
+                                value={editLessonTitleAr}
+                                onChange={(e) => setEditLessonTitleAr(e.target.value)}
+                                className="w-full p-2 rounded-lg border border-slate-300 text-xs font-bold"
+                              />
+                              <textarea
+                                rows={3}
+                                value={editLessonPassage}
+                                onChange={(e) => setEditLessonPassage(e.target.value)}
+                                className="w-full p-2 rounded-lg border border-slate-300 font-en text-xs"
+                                dir="ltr"
+                              />
+                              <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+                                {[
+                                  { k: "enableGraduatedWriting" as const, l: "الكتابة" },
+                                  { k: "enableDictation" as const, l: "الإملاء" },
+                                  { k: "enableInteractiveDialogue" as const, l: "تمثيل القصة" },
+                                  { k: "enableMediation" as const, l: "عبّر بطريقتك" },
+                                ].map((it) => (
+                                  <button
+                                    key={it.k}
+                                    type="button"
+                                    onClick={() =>
+                                      onUpdateLesson({
+                                        ...st,
+                                        activityConfig: { ...cfg, [it.k]: !cfg[it.k] },
+                                      })
+                                    }
+                                    className={`px-2 py-1.5 rounded-lg border text-[11px] font-bold ${
+                                      cfg[it.k]
+                                        ? "bg-emerald-50 border-emerald-300 text-emerald-900"
+                                        : "bg-white border-slate-200 text-slate-500"
+                                    }`}
+                                  >
+                                    {it.l}: {cfg[it.k] ? "مفعّل" : "مطفأ"}
+                                  </button>
+                                ))}
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  onUpdateLesson({
+                                    ...st,
+                                    titleAr: editLessonTitleAr.trim() || st.titleAr,
+                                    listeningPassage:
+                                      editLessonPassage.trim() || st.listeningPassage,
+                                  });
+                                  setEditingLessonId(null);
+                                }}
+                                className="px-4 py-1.5 rounded-lg bg-emerald-700 text-white font-bold"
+                              >
+                                حفظ القصة
+                              </button>
+                            </div>
+                          );
+                        })()}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            {/* Section B: مكتبة EnglishLab (Read & Assign Only — No Edit/Delete/Hide) */}
+            <div className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 space-y-3 min-w-0">
+              <div>
+                <h3 className="text-base font-bold text-[#0F294A] flex items-center gap-2">
+                  <BookOpen className="w-4 h-4 text-[#0F294A]" />
+                  <span>ب- مكتبة <span className="font-en" dir="ltr">EnglishLab</span> ({libraryStories.length})</span>
+                </h3>
+                <p className="text-[11px] text-slate-500 mt-0.5">
+                  قصص جاهزة من مكتبة المنصة — للاطلاع وإسنادها لطلابك فقط (دون تعديل أو حذف أو إخفاء).
+                </p>
+              </div>
+
+              <div className="space-y-2.5 min-w-0">
+                {libraryStories.map((st) => {
+                  const statusLabel = getLessonStatusLabelAr(st);
+                  const assignedList = (state.doctorAssignedLibraryStories || []).filter(
+                    (a) => a.storyId === st.id && a.doctorCode === user.code
+                  );
+                  const isAssignOpen = assigningLibStoryId === st.id;
+                  return (
+                    <div
+                      key={st.id}
+                      className="p-3.5 rounded-xl border border-slate-200 bg-slate-50 space-y-2 text-xs min-w-0"
+                    >
+                      <div className="flex flex-wrap items-start justify-between gap-2 min-w-0">
+                        <div className="min-w-0 flex-1 space-y-1">
+                          <div className="font-bold text-slate-900 flex flex-wrap items-center gap-1.5">
+                            <BidiText text={st.titleAr} />
+                            <span className="px-2 py-0.5 rounded bg-amber-100 text-amber-900 text-[10px] font-bold">
+                              بيانات تجريبية
+                            </span>
+                            {st.storyCefrRange && (
+                              <span className="px-2 py-0.5 rounded bg-slate-200 text-slate-800 text-[10px] font-en font-bold whitespace-nowrap" dir="ltr">
+                                {st.storyCefrRange}
+                              </span>
+                            )}
+                            {assignedList.length > 0 && (
+                              <span className="px-2 py-0.5 rounded bg-emerald-100 text-emerald-900 text-[10px] font-bold">
+                                مسندة لـ {assignedList.length} مادة
+                              </span>
+                            )}
+                          </div>
+                          <div className="text-[11px] font-en text-slate-500" dir="ltr">
+                            {st.titleEn}
+                          </div>
+                          <div className="text-[11px] text-slate-600 font-semibold flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
+                            <span>رفعها: {st.authorNameAr || "مكتبة EnglishLab"}</span>
+                            <span>·</span>
+                            <span>
+                              بتاريخ: <span className="font-mono-num">{st.publishedAt || "—"}</span>
+                            </span>
+                            <span>·</span>
+                            <span>
+                              الحالة: <span className="font-bold text-emerald-700">{statusLabel}</span>
+                            </span>
+                          </div>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-1.5 w-full sm:w-auto min-w-0">
+                          {onAssignLibraryStory && myTeachingSubjects.length > 0 && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setAssigningLibStoryId(isAssignOpen ? null : st.id)
+                              }
+                              className="px-3 py-1.5 rounded-lg border border-emerald-300 bg-emerald-50 text-emerald-900 font-bold"
+                            >
+                              {isAssignOpen ? "إغلاق الإسناد" : "إسناد لطلابي"}
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => onPreviewLesson(st)}
+                            className="px-3 py-1.5 rounded-lg bg-[#0F294A] text-white font-semibold flex items-center gap-1"
+                          >
+                            <Eye className="w-3.5 h-3.5" />
+                            معاينة
+                          </button>
+                        </div>
+                      </div>
+
+                      {isAssignOpen && onAssignLibraryStory && (
+                        <div className="pt-2 border-t border-slate-200 flex flex-wrap gap-1.5">
+                          {myTeachingSubjects.map((sub) => {
+                            const checked = assignedList.some((a) => a.subjectId === sub.id);
+                            return (
+                              <button
+                                key={sub.id}
+                                type="button"
+                                onClick={() => onAssignLibraryStory(st.id, sub.id)}
+                                className={`px-2.5 py-1.5 rounded-lg border text-[11px] font-bold ${
+                                  checked
+                                    ? "bg-emerald-700 border-emerald-700 text-white"
+                                    : "bg-white border-slate-300 text-slate-700"
+                                }`}
+                              >
+                                {checked ? "✓ " : "+ "}
+                                {sub.nameAr}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
           </div>
         </div>
       )}
@@ -1221,9 +1832,9 @@ export const StaffViews: React.FC<StaffViewsProps> = ({
             {/* 3 Small Segmented Buttons */}
             <div className="grid grid-cols-3 gap-2 pt-2 border-t border-slate-100">
               {[
+                { id: "students" as const, label: `الطلاب (${visibleCohort.length})` },
                 { id: "overview" as const, label: "نظرة عامة" },
                 { id: "errors" as const, label: "أخطاء الدفعة" },
-                { id: "students" as const, label: `الطلاب (${visibleCohort.length})` },
               ].map((sub) => (
                 <button
                   key={sub.id}
@@ -1288,15 +1899,15 @@ export const StaffViews: React.FC<StaffViewsProps> = ({
             </div>
           )}
 
-          {/* Sub-section 3: Students (1-Line Compact Cards on Mobile, Clean Table on Desktop) */}
+          {/* Sub-section 3: Students (1-Line Compact Cards on Mobile, Search, Alerts, Last Activity) */}
           {analyticsSubTab === "students" && (
             <div className="rounded-2xl border border-slate-200 bg-white p-3.5 sm:p-5 space-y-4 min-w-0">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <h3 className="text-base font-bold text-[#0F294A]">الطلاب</h3>
+                <h3 className="text-base font-bold text-[#0F294A]">الطلاب ({filteredVisibleCohort.length})</h3>
                 {!isAdmin && (
                   <button
                     type="button"
-                    onClick={() => exportJsonDownload("englishlab-cohort-report.json", visibleCohort)}
+                    onClick={() => exportJsonDownload("englishlab-cohort-report.json", filteredVisibleCohort)}
                     className="px-3.5 py-1.5 rounded-xl border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50"
                   >
                     تنزيل التقرير
@@ -1304,46 +1915,109 @@ export const StaffViews: React.FC<StaffViewsProps> = ({
                 )}
               </div>
 
-              {/* Mobile View: 1-line compact summary per student, taps open 7-skill card */}
+              {/* Search by Name & Struggling/Inactive Alerts Bar */}
+              <div className="flex flex-col sm:flex-row sm:items-center gap-2 min-w-0">
+                <div className="relative flex-1 min-w-0">
+                  <Search className="w-4 h-4 text-slate-400 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    type="text"
+                    value={studentSearchQuery}
+                    onChange={(e) => setStudentSearchQuery(e.target.value)}
+                    placeholder="ابحث باسم الطالب..."
+                    className="w-full pr-9 pl-3 py-2 rounded-xl border border-slate-300 bg-slate-50 text-xs focus:outline-none focus:border-[#0F294A]"
+                  />
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5 w-full sm:w-auto min-w-0">
+                  <button
+                    type="button"
+                    onClick={() => setStudentAlertFilter("all")}
+                    className={`px-3 py-2 rounded-xl text-[11px] font-bold border ${
+                      studentAlertFilter === "all"
+                        ? "bg-[#0F294A] border-[#0F294A] text-white"
+                        : "bg-white border-slate-200 text-slate-700"
+                    }`}
+                  >
+                    الكل ({visibleCohort.length})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setStudentAlertFilter("alerts")}
+                    className={`px-3 py-2 rounded-xl text-[11px] font-bold border flex items-center gap-1 ${
+                      studentAlertFilter === "alerts"
+                        ? "bg-rose-700 border-rose-700 text-white"
+                        : "bg-rose-50 border-rose-200 text-rose-800"
+                    }`}
+                  >
+                    <AlertTriangle className="w-3.5 h-3.5" />
+                    تنبيهات ({alertCounts.struggling + alertCounts.inactive})
+                  </button>
+                </div>
+              </div>
+
+              {(alertCounts.struggling > 0 || alertCounts.inactive > 0) && (
+                <div className="p-2.5 rounded-xl border border-amber-200 bg-amber-50/80 text-[11px] font-bold text-amber-950 flex flex-wrap items-center gap-2">
+                  <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0" />
+                  <span>
+                    تنبيه متابعة: {alertCounts.struggling} متعثر · {alertCounts.inactive} منقطع عن النشاط
+                  </span>
+                </div>
+              )}
+
+              {/* Mobile View: Strictly 1-line compact summary per student, taps open 7-skill card */}
               <div className="block sm:hidden space-y-2 min-w-0">
-                {visibleCohort.map((st) => {
+                {filteredVisibleCohort.map((st) => {
                   const prof =
                     state.studentProfiles?.[st.code] || computeProfileFromCohortSummary(st);
                   const isExpanded = expandedStudentSkillCode === st.code;
                   const demoStu = isDemoStudent(st);
+                  const isStruggling = st.avgScore < 75 || st.completionPct < 50;
+                  const isInactive = getDaysInactive(st.lastActiveDate) >= 5;
                   return (
                     <div
                       key={st.code}
-                      className="rounded-xl border border-slate-200 bg-slate-50/70 text-right min-w-0 overflow-hidden"
+                      className={`rounded-xl border text-right min-w-0 overflow-hidden ${
+                        isStruggling || isInactive
+                          ? "border-rose-200 bg-rose-50/40"
+                          : "border-slate-200 bg-slate-50/70"
+                      }`}
                     >
                       <button
                         type="button"
                         onClick={() =>
                           setExpandedStudentSkillCode(isExpanded ? null : st.code)
                         }
-                        className="w-full p-3 flex items-center justify-between gap-2 text-right min-w-0"
+                        className="w-full px-2.5 py-2.5 flex items-center justify-between gap-1.5 text-right min-w-0"
                       >
-                        <div className="flex items-center gap-1.5 min-w-0 flex-1">
+                        <div className="flex items-center gap-1 min-w-0 flex-1 overflow-hidden">
                           <span className="text-xs font-bold text-slate-900 truncate">
                             {st.nameAr}
                           </span>
-                          {demoStu && (
-                            <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 text-[9px] font-bold shrink-0">
-                              تجريبي
+                          {(isStruggling || isInactive) && (
+                            <span
+                              className={`px-1 py-0.5 rounded text-[9px] font-bold shrink-0 ${
+                                isInactive
+                                  ? "bg-rose-100 text-rose-800"
+                                  : "bg-amber-100 text-amber-900"
+                              }`}
+                            >
+                              {isInactive ? "منقطع" : "متعثر"}
                             </span>
                           )}
                         </div>
-                        <div className="flex items-center gap-1.5 shrink-0 text-[11px]">
-                          <span className="px-2 py-0.5 rounded-md bg-[#0F294A] text-white text-[10px] font-bold">
+                        <div className="flex items-center gap-1 shrink-0 text-[10px]">
+                          <span className="px-1.5 py-0.5 rounded bg-[#0F294A] text-white font-bold whitespace-nowrap">
                             {CEFR_ARABIC_NAMES[st.cefr]}
                           </span>
-                          <span className="font-mono-num font-extrabold text-emerald-800">
+                          <span className="font-mono-num font-extrabold text-emerald-800 whitespace-nowrap">
                             {st.completionPct}%
                           </span>
+                          <span className="font-mono-num text-slate-500 whitespace-nowrap">
+                            {formatShortDate(st.lastActiveDate)}
+                          </span>
                           {isExpanded ? (
-                            <ChevronUp className="w-4 h-4 text-slate-400" />
+                            <ChevronUp className="w-3.5 h-3.5 text-slate-400" />
                           ) : (
-                            <ChevronDown className="w-4 h-4 text-slate-400" />
+                            <ChevronDown className="w-3.5 h-3.5 text-slate-400" />
                           )}
                         </div>
                       </button>
@@ -1351,11 +2025,18 @@ export const StaffViews: React.FC<StaffViewsProps> = ({
                       {isExpanded && (
                         <div className="px-3 pb-3 pt-2 border-t border-slate-200 space-y-2.5 min-w-0">
                           <div className="flex flex-wrap items-center justify-between gap-1.5 text-[11px] text-slate-600">
-                            <span>
-                              {YEAR_LABELS[st.year]} · {SEMESTER_LABELS[st.semester]}
+                            <span className="flex flex-wrap items-center gap-1.5">
+                              <span>
+                                {YEAR_LABELS[st.year]} · {SEMESTER_LABELS[st.semester]}
+                              </span>
+                              {demoStu && (
+                                <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 text-[10px] font-bold">
+                                  بيانات تجريبية
+                                </span>
+                              )}
                             </span>
                             <span className="font-semibold">
-                              الإتقان: {st.masteryCount} وحدات · المعدل:{" "}
+                              آخر نشاط: <span className="font-mono-num">{st.lastActiveDate || "اليوم"}</span> · المعدل:{" "}
                               <strong className="font-mono-num text-[#0F294A]">{st.avgScore}%</strong>
                             </span>
                           </div>
@@ -1412,16 +2093,18 @@ export const StaffViews: React.FC<StaffViewsProps> = ({
                       <th className="py-2.5 px-2">المستوى</th>
                       <th className="py-2.5 px-2">الإكمال</th>
                       <th className="py-2.5 px-2">الدرجة</th>
-                      <th className="py-2.5 px-2">النطق</th>
-                      <th className="py-2.5 px-2">الحوار</th>
+                      <th className="py-2.5 px-2">آخر نشاط</th>
+                      <th className="py-2.5 px-2">الحالة</th>
                       <th className="py-2.5 px-2">بطاقة المهارات</th>
                     </tr>
                   </thead>
                   <tbody>
-                    {visibleCohort.map((st) => {
+                    {filteredVisibleCohort.map((st) => {
                       const prof =
                         state.studentProfiles?.[st.code] || computeProfileFromCohortSummary(st);
                       const isExpanded = expandedStudentSkillCode === st.code;
+                      const isStruggling = st.avgScore < 75 || st.completionPct < 50;
+                      const isInactive = getDaysInactive(st.lastActiveDate) >= 5;
                       return (
                         <React.Fragment key={st.code}>
                           <tr className="border-b border-slate-100 hover:bg-slate-50">
@@ -1443,8 +2126,24 @@ export const StaffViews: React.FC<StaffViewsProps> = ({
                             <td className="py-2.5 px-2 font-mono-num font-bold text-emerald-700">
                               {st.avgScore}%
                             </td>
-                            <td className="py-2.5 px-2 font-mono-num">{st.avgPronunciation}%</td>
-                            <td className="py-2.5 px-2 font-mono-num">{st.avgDialogue}%</td>
+                            <td className="py-2.5 px-2 font-mono-num text-slate-600">
+                              {st.lastActiveDate || "اليوم"}
+                            </td>
+                            <td className="py-2.5 px-2">
+                              {isInactive ? (
+                                <span className="px-2 py-0.5 rounded bg-rose-100 text-rose-800 text-[10px] font-bold">
+                                  منقطع
+                                </span>
+                              ) : isStruggling ? (
+                                <span className="px-2 py-0.5 rounded bg-amber-100 text-amber-900 text-[10px] font-bold">
+                                  متعثر
+                                </span>
+                              ) : (
+                                <span className="px-2 py-0.5 rounded bg-emerald-100 text-emerald-800 text-[10px] font-bold">
+                                  منتظم
+                                </span>
+                              )}
+                            </td>
                             <td className="py-2.5 px-2">
                               <button
                                 type="button"
@@ -1557,7 +2256,7 @@ export const StaffViews: React.FC<StaffViewsProps> = ({
                 شؤون القسم
               </h2>
               <p className="text-xs text-slate-500 mt-0.5">
-                إدارة المواد والدكاترة واعتماد الوحدات وإصدار الأكواد ورفع كشوف الدفعات.
+                إدارة المواد وتعيين الدكاترة ومتابعة الوحدات والقصص وإصدار الأكواد ورفع كشوف الدفعات.
               </p>
             </div>
 
@@ -1608,7 +2307,7 @@ export const StaffViews: React.FC<StaffViewsProps> = ({
                     type="text"
                     value={newSubEn}
                     onChange={(e) => setNewSubEn(e.target.value)}
-                    placeholder="الاسم بالإنجليزي (Morphology)"
+                    placeholder="الاسم بالإنجليزي: مثل Morphology"
                     className="p-2.5 rounded-xl border border-slate-300 text-xs font-en"
                   />
                   <select
@@ -1652,7 +2351,7 @@ export const StaffViews: React.FC<StaffViewsProps> = ({
               {/* Compact Collapsible Subject Cards */}
               <div className="space-y-2.5 min-w-0">
                 <div className="text-xs font-bold text-slate-700 px-1">
-                  مواد القسم ({state.subjects.length}) — للاطلاع والاعتماد وتعيين الدكاترة:
+                  مواد القسم ({state.subjects.length}) — المواد التجريبية أمثلة بداية يمكن تعديلها أو حذفها أو إضافة مواد جديدة وتعيين الدكاترة:
                 </div>
                 {state.subjects.map((sub) => {
                   const isExpanded = expandedManageSubId === sub.id;
@@ -1674,16 +2373,16 @@ export const StaffViews: React.FC<StaffViewsProps> = ({
                         onClick={() => setExpandedManageSubId(isExpanded ? null : sub.id)}
                         className="w-full flex items-center justify-between text-right gap-2 min-w-0"
                       >
-                        <div className="min-w-0 flex-1">
-                          <div className="text-sm font-bold text-slate-900 flex flex-wrap items-center gap-1.5">
-                            <span className="truncate">{sub.nameAr} ({sub.nameEn})</span>
+                        <div className="min-w-0 flex-1 space-y-0.5">
+                          <div className="flex flex-wrap items-start gap-2">
+                            <SubjectTitleBlock sub={sub} />
                             {demoSub && (
                               <span className="px-2 py-0.5 rounded bg-amber-100 text-amber-900 text-[10px] font-bold shrink-0">
                                 بيانات تجريبية
                               </span>
                             )}
                           </div>
-                          <div className="text-xs text-slate-500 mt-0.5 truncate">
+                          <div className="text-xs text-slate-500 mt-0.5">
                             {YEAR_LABELS[sub.year]} · {SEMESTER_LABELS[sub.semester]} · {sub.doctorNameAr || "غير معيّن"}
                           </div>
                         </div>
@@ -1804,10 +2503,10 @@ export const StaffViews: React.FC<StaffViewsProps> = ({
                             </div>
                           )}
 
-                          {/* Head Inspection & Approval Only (NO unit edit or hide buttons) */}
+                          {/* Head Inspection & Visibility Control Only (NO unit edit or delete content buttons) */}
                           <div className="pt-2 border-t border-slate-100 space-y-2 min-w-0">
                             <div className="text-xs font-bold text-[#0F294A]">
-                              وحدات المادة (للاطلاع والاعتماد فقط — التعديل لصاحب المادة):
+                              وحدات المادة (للاطلاع والإخفاء/الإظهار فقط — التعديل لصاحب المادة):
                             </div>
                             {subLessons.length === 0 ? (
                               <div className="text-slate-500 text-[11px]">
@@ -1840,9 +2539,12 @@ export const StaffViews: React.FC<StaffViewsProps> = ({
                                             )}
                                             {les.hiddenByStaff && (
                                               <span className="px-2 py-0.5 rounded bg-amber-100 text-amber-900 text-[10px] font-bold">
-                                                مخفي بواسطة الدكتور
+                                                مخفية عن الطلاب
                                               </span>
                                             )}
+                                          </div>
+                                          <div className="text-[11px] font-en text-slate-500" dir="ltr">
+                                            {les.titleEn}
                                           </div>
                                           <div className="text-[11px] text-slate-600 font-semibold flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
                                             <span>رفعها: {les.authorNameAr || "غير محدد"}</span>
@@ -1858,11 +2560,7 @@ export const StaffViews: React.FC<StaffViewsProps> = ({
                                               الحالة:{" "}
                                               <span
                                                 className={`font-bold ${
-                                                  statusLabel === "منشورة"
-                                                    ? "text-emerald-700"
-                                                    : statusLabel === "بانتظار الاعتماد"
-                                                    ? "text-amber-700"
-                                                    : "text-slate-700"
+                                                  statusLabel === "منشورة" ? "text-emerald-700" : "text-slate-700"
                                                 }`}
                                               >
                                                 {statusLabel}
@@ -1871,15 +2569,28 @@ export const StaffViews: React.FC<StaffViewsProps> = ({
                                           </div>
                                         </div>
 
-                                        <div className="flex flex-wrap items-center gap-1.5 shrink-0">
-                                          {onApproveLesson && les.approvalStatus !== "published" && (
+                                        <div className="flex flex-wrap items-center gap-1.5 w-full sm:w-auto min-w-0">
+                                          {onToggleLessonHidden && (
                                             <button
                                               type="button"
-                                              onClick={() => onApproveLesson(les.id)}
-                                              className="px-3 py-1.5 rounded-lg bg-emerald-700 text-white font-bold flex items-center gap-1"
+                                              onClick={() => onToggleLessonHidden(les.id)}
+                                              className={`px-2.5 py-1.5 rounded-lg border font-semibold flex items-center gap-1 ${
+                                                les.hiddenByStaff
+                                                  ? "border-emerald-300 bg-emerald-50 text-emerald-800"
+                                                  : "border-amber-300 bg-white text-amber-900 hover:bg-amber-50"
+                                              }`}
                                             >
-                                              <CheckCircle2 className="w-3.5 h-3.5" />
-                                              اعتماد الوحدة
+                                              {les.hiddenByStaff ? (
+                                                <>
+                                                  <Eye className="w-3.5 h-3.5" />
+                                                  إظهار للطلاب
+                                                </>
+                                              ) : (
+                                                <>
+                                                  <EyeOff className="w-3.5 h-3.5" />
+                                                  إخفاء عن الطلاب
+                                                </>
+                                              )}
                                             </button>
                                           )}
                                           <button
@@ -1956,29 +2667,63 @@ export const StaffViews: React.FC<StaffViewsProps> = ({
                                 <div className="text-[11px] font-bold text-slate-700">
                                   قصص المادة ({subStories.length}):
                                 </div>
-                                {subStories.map((st) => (
-                                  <div
-                                    key={st.id}
-                                    className="p-2.5 rounded-lg border border-slate-200 bg-slate-50 flex flex-wrap items-center justify-between gap-2"
-                                  >
-                                    <div className="flex flex-wrap items-center gap-1.5 min-w-0">
-                                      <span className="font-bold text-slate-800">{st.titleAr}</span>
-                                      {isDemoLesson(st) && (
-                                        <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 text-[10px] font-bold">
-                                          بيانات تجريبية
-                                        </span>
-                                      )}
-                                    </div>
-                                    <button
-                                      type="button"
-                                      onClick={() => onPreviewLesson(st)}
-                                      className="px-2.5 py-1 rounded-lg bg-[#0F294A] text-white text-[11px] font-semibold flex items-center gap-1"
+                                {subStories.map((st) => {
+                                  const stStatus = getLessonStatusLabelAr(st);
+                                  return (
+                                    <div
+                                      key={st.id}
+                                      className="p-2.5 rounded-lg border border-slate-200 bg-slate-50 flex flex-wrap items-start justify-between gap-2 min-w-0"
                                     >
-                                      <Eye className="w-3 h-3" />
-                                      معاينة
-                                    </button>
-                                  </div>
-                                ))}
+                                      <div className="min-w-0 flex-1 space-y-1">
+                                        <div className="flex flex-wrap items-center gap-1.5">
+                                          <span className="font-bold text-slate-800"><BidiText text={st.titleAr} /></span>
+                                          {isDemoLesson(st) && (
+                                            <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 text-[10px] font-bold">
+                                              بيانات تجريبية
+                                            </span>
+                                          )}
+                                          {st.hiddenByStaff && (
+                                            <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 text-[10px] font-bold">
+                                              مخفية
+                                            </span>
+                                          )}
+                                        </div>
+                                        <div className="text-[11px] text-slate-600 font-semibold flex flex-wrap items-center gap-x-1.5">
+                                          <span>رفعها: {st.authorNameAr || "غير محدد"}</span>
+                                          <span>·</span>
+                                          <span>بتاريخ: <span className="font-mono-num">{st.publishedAt || "—"}</span></span>
+                                          <span>·</span>
+                                          <span>
+                                            الحالة:{" "}
+                                            <span className={stStatus === "منشورة" ? "text-emerald-700 font-bold" : "text-slate-700 font-bold"}>
+                                              {stStatus}
+                                            </span>
+                                          </span>
+                                        </div>
+                                      </div>
+                                      <div className="flex flex-wrap items-center gap-1.5 w-full sm:w-auto min-w-0">
+                                        {onToggleLessonHidden && (
+                                          <button
+                                            type="button"
+                                            onClick={() => onToggleLessonHidden(st.id)}
+                                            className="px-2.5 py-1 rounded-lg border border-amber-300 bg-white text-amber-900 text-[11px] font-semibold flex items-center gap-1"
+                                          >
+                                            {st.hiddenByStaff ? <Eye className="w-3 h-3" /> : <EyeOff className="w-3 h-3" />}
+                                            {st.hiddenByStaff ? "إظهار" : "إخفاء"}
+                                          </button>
+                                        )}
+                                        <button
+                                          type="button"
+                                          onClick={() => onPreviewLesson(st)}
+                                          className="px-2.5 py-1 rounded-lg bg-[#0F294A] text-white text-[11px] font-semibold flex items-center gap-1"
+                                        >
+                                          <Eye className="w-3 h-3" />
+                                          معاينة
+                                        </button>
+                                      </div>
+                                    </div>
+                                  );
+                                })}
                               </div>
                             )}
                           </div>
@@ -2069,7 +2814,7 @@ export const StaffViews: React.FC<StaffViewsProps> = ({
                             </div>
                           </div>
 
-                          <div className="flex flex-wrap items-center gap-2 shrink-0">
+                          <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto min-w-0">
                             <span className="text-xs px-2.5 py-1 rounded-lg bg-white border border-slate-200 font-mono-num font-bold text-[#0F294A]">
                               {doc.code}
                             </span>

@@ -55,6 +55,7 @@ import {
   WeeklyGoalOption,
 } from "../types/englishlab";
 import { ArchiveTreeView } from "./ArchiveTreeView";
+import { BidiText } from "./BidiText";
 import {
   computeWordAccuracy,
   createSpeechRecognizer,
@@ -81,7 +82,7 @@ import {
 import { UnifiedWordCard } from "./UnifiedWordCard";
 import { ContextualGrammarBlock } from "./ContextualGrammarBlock";
 import { PWAInstallButton } from "./PWAInstallButton";
-import { isLessonVisibleToStudent } from "../services/storageService";
+import { isDemoLesson, isLessonVisibleToStudent } from "../services/storageService";
 
 export type StudentTab = "home" | "curriculum" | "stories" | "errors" | "progress" | "account";
 
@@ -314,44 +315,55 @@ export const StudentViews: React.FC<StudentViewsProps> = ({
     [state.lessons, user.year]
   );
 
-  // Stories strictly for student's subjects (year & semester), ordered by subject
-  const storiesBySubject = useMemo(() => {
-    const map = new Map<string, LessonPackage[]>();
-    for (const sub of studentSubjects) {
-      map.set(sub.id, []);
-    }
-    if (studentSubjects.length === 0) return [];
+  // Split Student Stories into 2 distinct sections: قصص دكتوري & مكتبة EnglishLab
+  const { doctorSectionStories, librarySectionStories } = useMemo(() => {
+    const subMap = new Map(studentSubjects.map((s) => [s.id, s]));
+    const docStories: Array<{ story: LessonPackage; sourceLabelAr: string }> = [];
+    const libStories: Array<{ story: LessonPackage; sourceLabelAr: string }> = [];
 
-    const findSub = (keywords: string[], fallbackIndex: number) => {
-      const matched = studentSubjects.find((s) =>
-        keywords.some((k) => s.nameEn.toLowerCase().includes(k))
-      );
-      return (matched || studentSubjects[fallbackIndex] || studentSubjects[0]).id;
-    };
-
+    // 1. Custom stories created by doctors for student's subjects
     for (const st of yearStories) {
-      if (map.has(st.subjectId)) {
-        map.get(st.subjectId)!.push(st);
-      } else if (st.subjectId.startsWith("sub-")) {
-        // Story belongs to another semester's subject — skip so only student's subjects show
-        continue;
-      } else if (st.storySection === "world") {
-        const targetId = findSub(["read", "lit", "crit", "trans"], studentSubjects.length - 1);
-        map.get(targetId)?.push(st);
-      } else if (st.storySection === "sami") {
-        const targetId = findSub(["listen", "speak", "vocab", "ling"], Math.min(1, studentSubjects.length - 1));
-        map.get(targetId)?.push(st);
-      } else {
-        const targetId = findSub(["grammar", "writ", "morph", "phon"], 0);
-        map.get(targetId)?.push(st);
+      if (!isDemoLesson(st)) {
+        const sub = subMap.get(st.subjectId);
+        if (!sub) continue;
+        docStories.push({
+          story: st,
+          sourceLabelAr: `قصة من ${st.authorNameAr || sub.doctorNameAr} · ${sub.nameAr}`,
+        });
       }
     }
 
-    return studentSubjects.map((subject) => ({
-      subject,
-      items: map.get(subject.id) || [],
-    }));
-  }, [studentSubjects, yearStories]);
+    // 2. Built-in مكتبة EnglishLab stories assigned by doctor to student's subjects
+    const assignedRefs = (state.doctorAssignedLibraryStories || []).filter((a) =>
+      subMap.has(a.subjectId)
+    );
+    const assignedStoryIds = new Set<string>();
+    for (const ref of assignedRefs) {
+      const libStory = state.lessons.find(
+        (l) => l.id === ref.storyId && l.kind === "story" && isLessonVisibleToStudent(l)
+      );
+      const sub = subMap.get(ref.subjectId);
+      if (libStory && sub) {
+        assignedStoryIds.add(libStory.id);
+        docStories.push({
+          story: libStory,
+          sourceLabelAr: `مسندة من ${ref.doctorNameAr || sub.doctorNameAr} · ${sub.nameAr}`,
+        });
+      }
+    }
+
+    // 3. Built-in مكتبة EnglishLab stories for this student's year
+    for (const st of yearStories) {
+      if (isDemoLesson(st)) {
+        libStories.push({
+          story: st,
+          sourceLabelAr: "مكتبة EnglishLab",
+        });
+      }
+    }
+
+    return { doctorSectionStories: docStories, librarySectionStories: libStories };
+  }, [studentSubjects, yearStories, state.doctorAssignedLibraryStories, state.lessons]);
 
   const myCompletions = useMemo(
     () => state.completions.filter((c) => c.studentCode === user.code),
@@ -1119,11 +1131,14 @@ export const StudentViews: React.FC<StudentViewsProps> = ({
                       <div className="w-10 h-10 rounded-xl bg-slate-100 text-[#0F294A] flex items-center justify-center font-bold text-sm shrink-0">
                         {sub.nameEn.slice(0, 2).toUpperCase()}
                       </div>
-                      <div className="min-w-0">
-                        <div className="text-sm font-bold text-slate-900 truncate">
-                          {sub.nameAr} ({sub.nameEn})
+                      <div className="min-w-0 flex-1 space-y-0.5">
+                        <div className="text-sm font-bold text-slate-900 leading-snug break-words">
+                          <BidiText text={sub.nameAr} />
                         </div>
-                        <div className="text-xs text-slate-500 mt-0.5">
+                        <div className="text-[11px] font-en text-slate-500 leading-snug" dir="ltr">
+                          {sub.nameEn}
+                        </div>
+                        <div className="text-xs text-slate-500 pt-0.5">
                           أستاذ المادة: <strong className="text-slate-700">{sub.doctorNameAr}</strong>
                         </div>
                       </div>
@@ -1166,7 +1181,7 @@ export const StudentViews: React.FC<StudentViewsProps> = ({
                             <div className="flex items-start justify-between gap-2">
                               <div>
                                 <div className="text-xs font-bold text-slate-900">
-                                  {lesson.titleAr}
+                                  <BidiText text={lesson.titleAr} />
                                 </div>
                                 <div className="text-[11px] text-slate-500 font-en">
                                   {lesson.titleEn}
@@ -1230,7 +1245,7 @@ export const StudentViews: React.FC<StudentViewsProps> = ({
         </div>
       )}
 
-      {/* ================= TAB 3: STORIES BY SUBJECT (القصص) ================= */}
+      {/* ================= TAB 3: STORIES SPLIT (قصص دكتوري vs مكتبة EnglishLab) ================= */}
       {tab === "stories" && (
         <div className="space-y-6">
           <div className="rounded-2xl border border-slate-200 bg-white p-5">
@@ -1238,131 +1253,152 @@ export const StudentViews: React.FC<StudentViewsProps> = ({
               القصص — {YEAR_LABELS[user.year]} ({SEMESTER_LABELS[user.semester]})
             </h2>
             <p className="text-xs text-slate-600 mt-1">
-              قصص موادك الدراسية مرتبة بالمادة لترسيخ المفردات والقواعد والاستماع.
+              مقسمة إلى قسمين مستقلين: قصص دكتور المادة المخصصة لك، ومكتبة{" "}
+              <span className="font-en font-bold" dir="ltr">EnglishLab</span> للتدريب والاستماع.
             </p>
           </div>
 
-          {storiesBySubject.every((g) => g.items.length === 0) ? (
-            <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-8 text-center text-xs text-slate-500">
-              لا توجد قصص مضافة حالياً لمواد سنتك وفصلك الدراسي.
-            </div>
-          ) : (
-            storiesBySubject.map(({ subject, items }) => {
-              if (items.length === 0) return null;
-              return (
-                <section key={subject.id} className="space-y-3">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <h3 className="text-base font-bold text-[#0F294A]">
-                      {subject.nameAr} ({subject.nameEn})
-                    </h3>
-                    <span className="text-xs text-slate-500">
-                      أستاذ المادة: <strong className="text-slate-700">{subject.doctorNameAr}</strong>
-                    </span>
-                  </div>
+          {[
+            {
+              key: "doctor",
+              title: "قصص دكتوري",
+              subtitle: "القصص التي أعدّها أو أسندها لك دكتور مادتك",
+              entries: doctorSectionStories,
+              emptyMsg: "لم يضف أو يسند دكتور مادتك قصصاً خاصة بعد.",
+            },
+            {
+              key: "library",
+              title: "مكتبة EnglishLab",
+              subtitle: "قصص تدريبية جاهزة ومصنفة حسب مستواك الدراسي",
+              entries: librarySectionStories,
+              emptyMsg: "لا توجد قصص مكتبة متاحة لهذه السنة حالياً.",
+            },
+          ].map((sec) => (
+            <section key={sec.key} className="space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2 px-1">
+                <div>
+                  <h3 className="text-base font-bold text-[#0F294A]">{sec.title} ({sec.entries.length})</h3>
+                  <p className="text-[11px] text-slate-500">{sec.subtitle}</p>
+                </div>
+              </div>
 
-                  <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-                    {items.map((st) => {
-                      const isUnlocked =
-                        st.unlockedByDefault || state.unlockedStoryIds.includes(st.id);
-                      const cost = st.unlockCostXp || 450;
-                      const downloaded = state.downloadedLessonIds.includes(st.id);
-                      const targetWordsPreview = st.vocabulary
-                        .slice(0, 8)
-                        .map((v) => v.word)
-                        .join(" · ");
+              {sec.entries.length === 0 ? (
+                <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-6 text-center text-xs text-slate-500">
+                  {sec.emptyMsg}
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+                  {sec.entries.map(({ story: st, sourceLabelAr }, idx) => {
+                    const isUnlocked =
+                      st.unlockedByDefault || state.unlockedStoryIds.includes(st.id);
+                    const cost = st.unlockCostXp || 450;
+                    const downloaded = state.downloadedLessonIds.includes(st.id);
+                    const targetWordsPreview = st.vocabulary
+                      .slice(0, 8)
+                      .map((v) => v.word)
+                      .join(" · ");
 
-                      return (
-                        <div
-                          key={st.id}
-                          className="rounded-2xl border border-slate-200 bg-white p-5 flex flex-col justify-between gap-4"
-                        >
-                          <div className="space-y-2">
-                            <div className="flex items-center justify-between gap-2 text-xs text-slate-500">
-                              <div className="flex flex-wrap items-center gap-1.5">
-                                <span className="font-semibold text-emerald-700">
-                                  {CEFR_ARABIC_LABELS[st.cefr]}
+                    return (
+                      <div
+                        key={`${sec.key}-${st.id}-${idx}`}
+                        className="rounded-2xl border border-slate-200 bg-white p-5 flex flex-col justify-between gap-4"
+                      >
+                        <div className="space-y-2">
+                          <div className="flex items-center justify-between gap-2 text-xs text-slate-500">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="font-semibold text-emerald-700">
+                                {CEFR_ARABIC_LABELS[st.cefr]}
+                              </span>
+                              <span aria-hidden="true">·</span>
+                              <span className="tabular-nums">
+                                {st.listeningTargetSeconds} ثانية
+                              </span>
+                              <span aria-hidden="true">·</span>
+                              <span className={st.storyGraded ? "text-[#0F294A] font-bold" : "text-slate-500"}>
+                                {st.storyGraded ? "بدرجة معتمدة" : "تدريب بلا درجة"}
+                              </span>
+                              {isDemoLesson(st) && (
+                                <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 text-[10px] font-bold">
+                                  بيانات تجريبية
                                 </span>
-                                <span aria-hidden="true">·</span>
-                                <span className="tabular-nums">
-                                  {st.listeningTargetSeconds} ثانية
-                                </span>
-                                <span aria-hidden="true">·</span>
-                                <span className={st.storyGraded ? "text-[#0F294A] font-bold" : "text-slate-500"}>
-                                  {st.storyGraded ? "بدرجة معتمدة" : "تدريب بلا درجة"}
-                                </span>
-                              </div>
-                              {isUnlocked ? (
-                                <LockOpen className="w-4 h-4 text-emerald-700 shrink-0" />
-                              ) : (
-                                <Lock className="w-4 h-4 text-slate-400 shrink-0" />
                               )}
                             </div>
-
-                            <h4 className="text-base font-bold text-slate-900 leading-snug">
-                              {st.titleAr}
-                            </h4>
-                            <p className="font-en text-xs text-slate-500">{st.titleEn}</p>
-
-                            <div className="pt-2 border-t border-slate-100 space-y-1.5 text-xs">
-                              <div className="text-slate-700">
-                                <span className="font-bold text-[#0F294A]">القاعدة: </span>
-                                <span className="font-en">
-                                  {st.targetGrammarLabel || st.grammarRule.titleAr}
-                                </span>
-                              </div>
-                              <div className="text-slate-600 leading-relaxed">
-                                <span className="font-bold text-[#0F294A]">
-                                  الكلمات الجديدة ({Math.min(8, st.vocabulary.length)}):{" "}
-                                </span>
-                                <span className="font-en text-slate-800">
-                                  {targetWordsPreview}
-                                </span>
-                              </div>
-                            </div>
+                            {isUnlocked ? (
+                              <LockOpen className="w-4 h-4 text-emerald-700 shrink-0" />
+                            ) : (
+                              <Lock className="w-4 h-4 text-slate-400 shrink-0" />
+                            )}
                           </div>
 
-                          {isUnlocked ? (
-                            <div className="flex items-center gap-2">
-                              <button
-                                type="button"
-                                onClick={() => onOpenLesson(st)}
-                                className="flex-1 min-h-[44px] px-4 py-2 rounded-xl bg-emerald-700 text-white text-xs font-semibold hover:bg-emerald-800 flex items-center justify-center gap-1.5"
-                              >
-                                <Headphones className="w-4 h-4" /> ابدأ القصة والحوار
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => onDownloadBundle(st.id)}
-                                className={`min-h-[44px] px-3 rounded-xl border text-xs font-semibold ${
-                                  downloaded
-                                    ? "border-emerald-200 bg-emerald-50 text-emerald-700"
-                                    : "border-slate-200 text-slate-600 hover:bg-slate-50"
-                                }`}
-                                title="حفظ للعمل دون إنترنت"
-                              >
-                                <Download className="w-4 h-4" />
-                              </button>
+                          <h4 className="text-base font-bold text-slate-900 leading-snug">
+                            <BidiText text={st.titleAr} />
+                          </h4>
+                          <p className="font-en text-xs text-slate-500" dir="ltr">
+                            {st.titleEn}
+                          </p>
+                          <div className="text-[11px] font-bold text-[#0F294A] bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5">
+                            المصدر: {sourceLabelAr}
+                          </div>
+
+                          <div className="pt-2 border-t border-slate-100 space-y-1.5 text-xs">
+                            <div className="text-slate-700">
+                              <span className="font-bold text-[#0F294A]">القاعدة: </span>
+                              <span className="font-en" dir="ltr">
+                                {st.targetGrammarLabel || st.grammarRule.titleAr}
+                              </span>
                             </div>
-                          ) : (
+                            <div className="text-slate-600 leading-relaxed">
+                              <span className="font-bold text-[#0F294A]">
+                                الكلمات الجديدة ({Math.min(8, st.vocabulary.length)}):{" "}
+                              </span>
+                              <span className="font-en text-slate-800" dir="ltr">
+                                {targetWordsPreview}
+                              </span>
+                            </div>
+                          </div>
+                        </div>
+
+                        {isUnlocked ? (
+                          <div className="flex items-center gap-2">
                             <button
                               type="button"
-                              disabled={user.xp < cost}
-                              onClick={() => onUnlockStory(st.id, cost)}
-                              className="w-full min-h-[44px] px-4 py-2 rounded-xl border border-slate-300 bg-slate-50 text-xs font-semibold text-slate-800 hover:bg-slate-100 disabled:opacity-50"
+                              onClick={() => onOpenLesson(st)}
+                              className="flex-1 min-h-[44px] px-4 py-2 rounded-xl bg-emerald-700 text-white text-xs font-semibold hover:bg-emerald-800 flex items-center justify-center gap-1.5"
                             >
-                              {user.xp >= cost
-                                ? `فتح القصة الآن (${cost} نقطة)`
-                                : `مقفلة · تحتاج ${cost} نقطة (لديك ${user.xp})`}
+                              <Headphones className="w-4 h-4" /> ابدأ القصة والحوار
                             </button>
-                          )}
-                        </div>
-                      );
-                    })}
-                  </div>
-                </section>
-              );
-            })
-          )}
+                            <button
+                              type="button"
+                              onClick={() => onDownloadBundle(st.id)}
+                              className={`min-h-[44px] px-3 rounded-xl border text-xs font-semibold ${
+                                downloaded
+                                  ? "border-emerald-200 bg-emerald-50 text-emerald-700"
+                                  : "border-slate-200 text-slate-600 hover:bg-slate-50"
+                              }`}
+                              title="حفظ للعمل دون إنترنت"
+                            >
+                              <Download className="w-4 h-4" />
+                            </button>
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            disabled={user.xp < cost}
+                            onClick={() => onUnlockStory(st.id, cost)}
+                            className="w-full min-h-[44px] px-4 py-2 rounded-xl border border-slate-300 bg-slate-50 text-xs font-semibold text-slate-800 hover:bg-slate-100 disabled:opacity-50"
+                          >
+                            {user.xp >= cost
+                              ? `فتح القصة الآن (${cost} نقطة)`
+                              : `مقفلة · تحتاج ${cost} نقطة (لديك ${user.xp})`}
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </section>
+          ))}
         </div>
       )}
 
@@ -1961,7 +1997,7 @@ export const StudentViews: React.FC<StudentViewsProps> = ({
                     القاموس (من المواد والقصص والحوار)
                   </h3>
                   <p className="text-xs text-slate-500 mt-0.5">
-                    يجمع تلقائياً كل كلمة وردت في المواد والقصص والحوار دون تكرار مع المعنى، النطق الأمريكي/البريطاني، المثال الأصلي، والمتلازمات اللفظية.
+                    يجمع تلقائياً كل كلمة وردت في المواد والقصص والحوار دون تكرار مع المعنى، النطق الإنجليزي، المثال الأصلي، والمتلازمات اللفظية.
                   </p>
                 </div>
                 <span className="font-mono-num text-xs font-bold text-[#0F294A]">
@@ -2895,22 +2931,6 @@ export const StudentViews: React.FC<StudentViewsProps> = ({
                 </div>
 
                 <div>
-                  <label className="block text-[11px] font-semibold text-slate-500 mb-1">
-                    لهجة النطق المفضلة
-                  </label>
-                  <select
-                    value={user.accent}
-                    onChange={(e) =>
-                      onUpdateStudentPrefs({ accent: e.target.value as AccentType })
-                    }
-                    className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs"
-                  >
-                    <option value="en-US">الأمريكية</option>
-                    <option value="en-GB">البريطانية</option>
-                  </select>
-                </div>
-
-                <div>
                   <label className="block text-[11px] font-semibold text-slate-500 mb-1 flex items-center gap-1">
                     <Bell className="w-3 h-3" /> تنبيه العودة اليومي
                   </label>
@@ -2931,10 +2951,11 @@ export const StudentViews: React.FC<StudentViewsProps> = ({
               <div className="text-xs text-slate-600 flex items-center gap-2">
                 <Volume2 className="w-4 h-4 text-[#0F294A] shrink-0" />
                 <span>
-                  أصوات النطق على الجهاز:{" "}
+                  الصوت الإنجليزي على الجهاز:{" "}
                   <strong className="text-slate-800">
-                    الأمريكي {state.voiceCheck?.hasUS ? "متاح" : "قيد التحقق"} · البريطاني{" "}
-                    {state.voiceCheck?.hasUK ? "متاح" : "يعمل بالبديل الأمريكي مؤقتاً"}
+                    {state.voiceCheck?.hasUS || state.voiceCheck?.hasUK
+                      ? "متاح ويعمل دون إنترنت"
+                      : "جاهز للتشغيل المباشر"}
                   </strong>
                 </span>
               </div>

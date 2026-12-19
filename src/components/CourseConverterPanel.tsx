@@ -581,7 +581,7 @@ export const CourseConverterPanel: React.FC<CourseConverterPanelProps> = ({
             </p>
           </div>
           <span className="text-xs font-semibold text-[#0F294A] bg-slate-100 px-3.5 py-1.5 rounded-xl tabular-nums">
-            مرات إنشاء اليوم المتبقية: <strong>{geminiRemaining}/5</strong>
+            وحدات وقصص يمكنك إنشاؤها اليوم: <strong>{geminiRemaining} من 5</strong>
           </span>
         </div>
 
@@ -918,55 +918,80 @@ export const CourseConverterPanel: React.FC<CourseConverterPanelProps> = ({
       {/* ================= STEP 3: REVIEW & PUBLISH / SCHEDULE ================= */}
       {step === 3 && draftLesson && (
         <div className="rounded-2xl border border-slate-200 bg-white p-5 sm:p-6 space-y-5">
-          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-3">
+          <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-100 pb-3">
             <div>
-              <h3 className="text-base font-bold text-[#0F294A]">الخطوة 3: مراجعة واعتماد الوحدة</h3>
+              <h3 className="text-base font-bold text-[#0F294A]">الخطوة 3: مراجعة ونشر الوحدة</h3>
               <p className="text-xs text-slate-500 mt-0.5">
-                تم استخراج النص والمفردات والقواعد والأسئلة. حدد وقت النشر وعدد المحاولات ثم اعتمد الدرس.
+                تم استخراج النص والمفردات والقواعد والأسئلة. عاين الوحدة ثم احفظها كمسودة أو انشرها مباشرة للطلاب.
               </p>
             </div>
 
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={() =>
-                  onPreviewLesson({
-                    ...draftLesson,
-                    activityConfig,
-                  })
-                }
-                className="min-h-[42px] px-4 py-2 rounded-xl border border-slate-300 bg-white text-xs font-semibold text-[#0F294A] hover:bg-slate-50 flex items-center gap-1.5"
-              >
-                <Eye className="w-4 h-4" />
-                معاينة الدرس
-              </button>
-              <button
-                type="button"
-                disabled={publishedDone}
-                onClick={() => {
-                  const finalPublishLesson = hydrateLessonPackage({
-                    ...draftLesson,
-                    maxQuizAttempts,
-                    activityConfig,
-                    scheduledPublishAt:
-                      publishMode === "schedule" && scheduledDateTime
-                        ? new Date(scheduledDateTime).toISOString()
-                        : undefined,
-                  });
-                  onPublishLesson(finalPublishLesson);
-                  setPublishedDone(true);
-                }}
-                className="min-h-[42px] px-5 py-2 rounded-xl bg-emerald-700 text-white text-xs font-bold hover:bg-emerald-800 disabled:opacity-50 flex items-center gap-1.5 shadow-sm"
-              >
-                <Send className="w-4 h-4" />
-                {publishedDone
-                  ? publishMode === "schedule"
-                    ? "تمت جدولة النشر!"
-                    : "تم النشر بنجاح!"
-                  : publishMode === "schedule"
-                  ? "اعتماد وجدولة النشر"
-                  : "اعتماد ونشر الآن"}
-              </button>
+            <div className="flex flex-col items-end gap-1.5 w-full sm:w-auto">
+              <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto justify-end">
+                <button
+                  type="button"
+                  onClick={() =>
+                    onPreviewLesson({
+                      ...draftLesson,
+                      activityConfig,
+                    })
+                  }
+                  className="min-h-[40px] px-3.5 py-2 rounded-xl border border-slate-300 bg-white text-xs font-semibold text-[#0F294A] hover:bg-slate-50 flex items-center gap-1.5"
+                >
+                  <Eye className="w-4 h-4" />
+                  معاينة
+                </button>
+                <button
+                  type="button"
+                  disabled={publishedDone}
+                  onClick={() => {
+                    const draftSave = hydrateLessonPackage({
+                      ...draftLesson,
+                      approvalStatus: "draft",
+                      maxQuizAttempts,
+                      activityConfig,
+                      scheduledPublishAt:
+                        publishMode === "schedule" && scheduledDateTime
+                          ? new Date(scheduledDateTime).toISOString()
+                          : undefined,
+                    });
+                    onPublishLesson(draftSave);
+                    setPublishedDone(true);
+                  }}
+                  className="min-h-[40px] px-4 py-2 rounded-xl border border-slate-300 bg-slate-100 text-slate-800 text-xs font-bold hover:bg-slate-200 disabled:opacity-50"
+                >
+                  حفظ مسودة
+                </button>
+                <button
+                  type="button"
+                  disabled={publishedDone}
+                  onClick={() => {
+                    const finalPublishLesson = hydrateLessonPackage({
+                      ...draftLesson,
+                      approvalStatus: "published",
+                      maxQuizAttempts,
+                      activityConfig,
+                      scheduledPublishAt:
+                        publishMode === "schedule" && scheduledDateTime
+                          ? new Date(scheduledDateTime).toISOString()
+                          : undefined,
+                    });
+                    onPublishLesson(finalPublishLesson);
+                    setPublishedDone(true);
+                  }}
+                  className="min-h-[40px] px-4 py-2 rounded-xl bg-emerald-700 text-white text-xs font-bold hover:bg-emerald-800 disabled:opacity-50 flex items-center gap-1.5 shadow-sm"
+                >
+                  <Send className="w-4 h-4" />
+                  {publishedDone
+                    ? publishMode === "schedule"
+                      ? "تمت الجدولة!"
+                      : "تم النشر!"
+                    : "نشر للطلاب"}
+                </button>
+              </div>
+              <span className="text-[11px] text-slate-500">
+                كل وحدة أو قصة تنقص من رصيد اليوم ويتجدد غداً
+              </span>
             </div>
           </div>
 
@@ -1046,7 +1071,7 @@ export const CourseConverterPanel: React.FC<CourseConverterPanelProps> = ({
                 { key: "enableGraduatedWriting" as const, label: "بناء الكتابة المتدرج" },
                 { key: "enableDictation" as const, label: "إملاء مسموع" },
                 { key: "enableInteractiveDialogue" as const, label: "الحوار التفاعلي" },
-                { key: "enableMediation" as const, label: "الوساطة ونقل المعنى" },
+                { key: "enableMediation" as const, label: "عبّر بطريقتك ونقل المعنى" },
               ].map((item) => (
                 <button
                   key={item.key}
@@ -1120,7 +1145,7 @@ export const CourseConverterPanel: React.FC<CourseConverterPanelProps> = ({
                     </span>
                   </div>
                   <div>
-                    <strong className="text-[#0F294A]">مهمة الوساطة: </strong>
+                    <strong className="text-[#0F294A]">مهمة عبّر بطريقتك: </strong>
                     <span className="text-slate-700">{hydrated.mediationTask?.promptAr}</span>
                   </div>
                 </div>

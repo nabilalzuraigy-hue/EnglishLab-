@@ -49,9 +49,8 @@ export function isDemoArchiveEntry(ar: Pick<ArchiveEntry, "id" | "isDemo">): boo
   return ar.isDemo === true || SEED_ARCHIVE_IDS.has(ar.id);
 }
 
-export function getLessonStatusLabelAr(les: LessonPackage): "مسودة" | "بانتظار الاعتماد" | "منشورة" {
+export function getLessonStatusLabelAr(les: LessonPackage): "مسودة" | "منشورة" {
   if (les.approvalStatus === "draft") return "مسودة";
-  if (les.approvalStatus === "pending_approval") return "بانتظار الاعتماد";
   return "منشورة";
 }
 
@@ -118,6 +117,24 @@ export function loadState(): EnglishLabState {
         new Set([...(parsed.unlockedStoryIds || []), ...fresh.unlockedStoryIds])
       );
       saveState(parsed);
+    }
+    if (Array.isArray(parsed.lessons)) {
+      parsed.lessons = parsed.lessons.map((l) => {
+        const rawStatus = l.approvalStatus as string | undefined;
+        return rawStatus === "pending_approval"
+          ? { ...l, approvalStatus: "published", reviewedByStaff: true }
+          : l;
+      });
+    }
+    if (Array.isArray(parsed.cohortStudents)) {
+      const seedDateMap = new Map(INITIAL_COHORT.map((c) => [c.code, c.lastActiveDate]));
+      parsed.cohortStudents = parsed.cohortStudents.map((st) => ({
+        ...st,
+        lastActiveDate: st.lastActiveDate || seedDateMap.get(st.code) || todayStr,
+      }));
+    }
+    if (!Array.isArray(parsed.doctorAssignedLibraryStories)) {
+      parsed.doctorAssignedLibraryStories = [];
     }
     return parsed;
   } catch {

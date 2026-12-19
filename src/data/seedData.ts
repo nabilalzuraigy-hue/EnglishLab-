@@ -75,7 +75,7 @@ export const INITIAL_ACCOUNTS: UserAccount[] = [
     xp: 0,
     streak: 0,
     dailyGoalMinutes: 15,
-    accent: "en-GB",
+    accent: "en-US",
     assignedSubjectIds: ["sub-y1-grammar", "sub-y1-pron", "sub-y1-listen", "sub-y2-phonetics"],
     assignedYears: [1, 2],
     placementCompleted: true,
@@ -93,7 +93,7 @@ export const INITIAL_ACCOUNTS: UserAccount[] = [
     xp: 0,
     streak: 0,
     dailyGoalMinutes: 15,
-    accent: "en-GB",
+    accent: "en-US",
     assignedSubjectIds: [],
     assignedYears: [],
     placementCompleted: true,
@@ -2888,6 +2888,7 @@ export const INITIAL_COHORT: CohortStudentSummary[] = [
     avgDialogue: 84,
     avgSummary: 82,
     masteryCount: 3,
+    lastActiveDate: "2026-12-18",
   },
   {
     code: "STU-002",
@@ -2903,6 +2904,7 @@ export const INITIAL_COHORT: CohortStudentSummary[] = [
     avgDialogue: 87,
     avgSummary: 85,
     masteryCount: 4,
+    lastActiveDate: "2026-12-17",
   },
   {
     code: "STU-003",
@@ -2918,6 +2920,7 @@ export const INITIAL_COHORT: CohortStudentSummary[] = [
     avgDialogue: 90,
     avgSummary: 88,
     masteryCount: 5,
+    lastActiveDate: "2026-12-18",
   },
   {
     code: "STU-004",
@@ -2933,6 +2936,7 @@ export const INITIAL_COHORT: CohortStudentSummary[] = [
     avgDialogue: 72,
     avgSummary: 69,
     masteryCount: 1,
+    lastActiveDate: "2026-12-16",
   },
   {
     code: "STU-005",
@@ -2948,6 +2952,7 @@ export const INITIAL_COHORT: CohortStudentSummary[] = [
     avgDialogue: 84,
     avgSummary: 83,
     masteryCount: 4,
+    lastActiveDate: "2026-12-05",
   },
   {
     code: "STU-006",
@@ -2963,6 +2968,7 @@ export const INITIAL_COHORT: CohortStudentSummary[] = [
     avgDialogue: 89,
     avgSummary: 91,
     masteryCount: 6,
+    lastActiveDate: "2026-12-17",
   },
   {
     code: "STU-007",
@@ -2978,6 +2984,7 @@ export const INITIAL_COHORT: CohortStudentSummary[] = [
     avgDialogue: 92,
     avgSummary: 91,
     masteryCount: 7,
+    lastActiveDate: "2026-12-16",
   },
 ];
 

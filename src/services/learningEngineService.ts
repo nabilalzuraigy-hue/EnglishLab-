@@ -229,20 +229,44 @@ export function buildDictationItemsForLesson(lesson: LessonPackage): DictationIt
 }
 
 export function buildMediationTaskForLesson(lesson: LessonPackage): MediationTask {
-  if (lesson.mediationTask) return lesson.mediationTask;
+  const keywords = lesson.vocabulary.slice(0, 3).map((v) => v.word);
+  const vocabPairs = lesson.vocabulary
+    .slice(0, 3)
+    .map((v) => `${v.arabicMeaning} (${v.word})`);
+  const defaultPoints =
+    lesson.kind === "story"
+      ? [
+          `موضوع القصة: ${lesson.titleAr} حول موقف أو تحدٍ يمر به البطل.`,
+          `أبرز المفاهيم والمفردات المستخدمة: ${vocabPairs.join(" · ") || "المفردات الأساسية"}.`,
+          `النتيجة: معالجة الموقف بخطوات منظمة والتعبير عن الفكرة النهائية بأسلوبك.`,
+        ]
+      : [
+          `محور الوحدة: ${lesson.titleAr} (${lesson.grammarRule.titleAr || "المفهوم الأساسي"}).`,
+          `مفاهيم ومفردات مفتاحية للتوظيف: ${vocabPairs.join(" · ") || "المفردات الأساسية"}.`,
+          `التطبيق العملي: إعادة صياغة الفكرة بأسلوبك دون نسخ الجمل كما هي.`,
+        ];
+
+  if (lesson.mediationTask) {
+    return {
+      ...lesson.mediationTask,
+      keyPoints:
+        lesson.mediationTask.keyPoints && lesson.mediationTask.keyPoints.length > 0
+          ? lesson.mediationTask.keyPoints
+          : defaultPoints,
+    };
+  }
   const sentences =
     lesson.listeningSentences.length > 0
       ? lesson.listeningSentences
       : splitSentencesSafe(lesson.listeningPassage);
-  const keywords = lesson.vocabulary.slice(0, 3).map((v) => v.word);
 
   if (lesson.kind === "story") {
     return {
       taskType: "story_retell",
       promptAr:
-        "أخبر شخصاً لم يقرأ القصة بما حدث فيها بجملتين واضحتين (يمكنك الشرح بالعربية أو بالإنجليزية البسيطة):",
-      promptEn: `Tell a friend who hasn't read "${lesson.titleEn}" what happened and how it ended.`,
-      sourceTextEn: sentences.slice(0, 2).join(" "),
+        "عبّر بطريقتك: أخبر شخصاً لم يقرأ القصة بما حدث فيها بجملتين واضحتين من أسلوبك دون نسخ حرفي:",
+      promptEn: `In your own words, tell a classmate what happened in "${lesson.titleEn}".`,
+      keyPoints: defaultPoints,
       modelAnswer: `بدأت القصة بموقف محيّر يتعلق بـ (${keywords[0] || "الحدث"})، ثم تحقق البطل من التفاصيل بهدوء حتى حل المشكلة بنجاح.`,
       keywords,
     };
@@ -252,9 +276,9 @@ export function buildMediationTaskForLesson(lesson: LessonPackage): MediationTas
   if (mod === 1) {
     return {
       taskType: "explain_classmate",
-      promptAr: "اشرح الفكرة الرئيسية للدرس لزميلك بكلمات بسيطة وواضحة:",
-      promptEn: `Explain the main point of "${lesson.titleEn}" to a classmate in 2 simple sentences.`,
-      sourceTextEn: sentences[0] || lesson.listeningPassage.slice(0, 140),
+      promptAr: "عبّر بطريقتك: اشرح الفكرة الرئيسية للدرس لزميلك بكلمات بسيطة من عندك:",
+      promptEn: `Explain the main point of "${lesson.titleEn}" to a classmate in your own words.`,
+      keyPoints: defaultPoints,
       modelAnswer:
         lesson.grammarRule.explanationAr ||
         `This unit shows how to use ${keywords[0] || "key patterns"} clearly in university sentences.`,
@@ -262,23 +286,22 @@ export function buildMediationTaskForLesson(lesson: LessonPackage): MediationTas
     };
   }
   if (mod === 2) {
-    const srcEn = sentences[0] || "Consistent daily practice builds strong confidence before exams.";
     return {
       taskType: "transfer_ar_en",
-      promptAr: "انقل معنى هذه الجملة من الإنجليزية إلى العربية بوضوح دون ترجمة حرفية ركيكة:",
-      promptEn: `Transfer the meaning accurately into Arabic:`,
-      sourceTextEn: srcEn,
+      promptAr: "عبّر بطريقتك: انقل فكرة هذا الدرس لزميلك بوضوح وبصياغتك الخاصة:",
+      promptEn: `Express the core idea in your own clear words:`,
+      keyPoints: defaultPoints,
       modelAnswer:
-        "المراجعة اليومية المنتظمة تبني ثقة قوية قبل الاختبارات الجامعية.",
+        "المراجعة اليومية المنتظمة وتوظيف المفردات في جمل عملية تبني ثقة قوية قبل الاختبارات.",
       keywords,
     };
   }
 
   return {
     taskType: "summary_2_sentences",
-    promptAr: lesson.summaryPromptAr || "لخّص النص في جملتين واضحتين:",
-    promptEn: lesson.summaryPromptEn || "Summarize the text in two short clear sentences.",
-    sourceTextEn: sentences.slice(0, 2).join(" "),
+    promptAr: "عبّر بطريقتك: لخّص النقاط الثلاث التالية في جملتين واضحتين من صياغتك:",
+    promptEn: "Summarize the key points in two clear sentences in your own words.",
+    keyPoints: defaultPoints,
     modelAnswer: sentences.slice(0, 2).join(" "),
     keywords,
   };
