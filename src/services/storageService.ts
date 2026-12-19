@@ -83,13 +83,27 @@ export function loadState(): EnglishLabState {
     }
     if (Array.isArray(parsed.accounts)) {
       parsed.accounts = parsed.accounts.map((acc) => {
-        if (acc.code === "HEAD-001" && Array.isArray(acc.assignedSubjectIds)) {
-          const allLegacy =
-            acc.assignedSubjectIds.length > 0 &&
-            acc.assignedSubjectIds.every((id) => LEGACY_HEAD_SEED_SUBJECTS.has(id));
-          if (allLegacy) {
-            return { ...acc, assignedSubjectIds: [], assignedYears: [] };
+        if (acc.code === "HEAD-001") {
+          let updated = acc;
+          if (
+            !updated.nameAr ||
+            updated.nameAr.includes("أروى العبسي")
+          ) {
+            updated = {
+              ...updated,
+              nameAr: "د. جميل علاية",
+              nameEn: "Dr. Jameel Alayah",
+            };
           }
+          if (Array.isArray(updated.assignedSubjectIds)) {
+            const allLegacy =
+              updated.assignedSubjectIds.length > 0 &&
+              updated.assignedSubjectIds.every((id) => LEGACY_HEAD_SEED_SUBJECTS.has(id));
+            if (allLegacy) {
+              updated = { ...updated, assignedSubjectIds: [], assignedYears: [] };
+            }
+          }
+          return updated;
         }
         return acc;
       });

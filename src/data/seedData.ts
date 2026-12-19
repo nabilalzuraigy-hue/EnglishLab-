@@ -84,8 +84,8 @@ export const INITIAL_ACCOUNTS: UserAccount[] = [
   },
   {
     code: "HEAD-001",
-    nameAr: "د. أروى العبسي (رئيس القسم)",
-    nameEn: "Dr. Arwa Al-Absi",
+    nameAr: "د. جميل علاية",
+    nameEn: "Dr. Jameel Alayah",
     role: "doctor",
     year: 1,
     semester: 1,
