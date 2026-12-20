@@ -168,6 +168,7 @@ interface StaffViewsProps {
   onToggleLockSemester: (semesterKey: string) => void;
   onImportBackup: (jsonText: string) => void;
   onToggleAppFreeze?: () => void;
+  onOpenUserGuide?: () => void;
   onLogout: () => void;
   onChangeTab?: (tab: StaffTab) => void;
 }
@@ -202,6 +203,7 @@ export const StaffViews: React.FC<StaffViewsProps> = ({
   onUpdateSpeechSpeed,
   onPublishStory,
   onToggleAppFreeze,
+  onOpenUserGuide,
   onLogout,
   onChangeTab,
 }) => {
@@ -2250,14 +2252,26 @@ export const StaffViews: React.FC<StaffViewsProps> = ({
         <div className="space-y-5 w-full max-w-full min-w-0">
           {/* Top Navigation for Head of Department */}
           <div className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 space-y-4 min-w-0">
-            <div>
-              <h2 className="text-xl font-bold text-[#0F294A] flex items-center gap-2">
-                <ShieldCheck className="w-5 h-5 text-emerald-700 shrink-0" />
-                شؤون القسم
-              </h2>
-              <p className="text-xs text-slate-500 mt-0.5">
-                إدارة المواد وتعيين الدكاترة ومتابعة الوحدات والقصص وإصدار الأكواد ورفع كشوف الدفعات.
-              </p>
+            <div className="flex flex-wrap items-start justify-between gap-2.5">
+              <div className="min-w-0">
+                <h2 className="text-xl font-bold text-[#0F294A] flex items-center gap-2">
+                  <ShieldCheck className="w-5 h-5 text-emerald-700 shrink-0" />
+                  شؤون القسم
+                </h2>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  إدارة المواد وتعيين الدكاترة ومتابعة الوحدات والقصص وإصدار الأكواد ورفع كشوف الدفعات.
+                </p>
+              </div>
+              {onOpenUserGuide && (
+                <button
+                  type="button"
+                  onClick={onOpenUserGuide}
+                  className="px-3.5 py-2 rounded-xl border border-emerald-300 bg-emerald-50 text-xs font-extrabold text-[#0F294A] hover:bg-emerald-100 flex items-center gap-1.5 shrink-0 el-card-hover"
+                >
+                  <BookOpen className="w-4 h-4 text-emerald-700 shrink-0" />
+                  <span>دليل المستخدم</span>
+                </button>
+              )}
             </div>
 
             {/* 3 Exact Segmented Sub-tabs: المواد والدكاترة / أكواد الطلاب / كشف الطلاب */}
@@ -3511,7 +3525,18 @@ export const StaffViews: React.FC<StaffViewsProps> = ({
             {/* Install App Card */}
             <PWAInstallButton variant="card" />
 
-            {/* Help / Support Card */}
+            {/* User Guide & Help / Support Card */}
+            {onOpenUserGuide && (
+              <button
+                type="button"
+                onClick={onOpenUserGuide}
+                className="w-full min-h-[46px] px-4 py-2.5 rounded-xl border border-emerald-300 bg-emerald-50 text-xs font-extrabold text-[#0F294A] hover:bg-emerald-100 flex items-center justify-center gap-2 el-card-hover"
+              >
+                <BookOpen className="w-4 h-4 text-emerald-700 shrink-0" />
+                <span>دليل المستخدم (شرح تفاعلي للخطوات)</span>
+              </button>
+            )}
+
             <div className="space-y-2">
               <button
                 type="button"
@@ -3522,7 +3547,7 @@ export const StaffViews: React.FC<StaffViewsProps> = ({
                 عندي مشكلة
               </button>
               {showSupportHelp && (
-                <div className="p-4 rounded-xl border border-amber-200 bg-amber-50 text-xs font-bold text-amber-950 text-center">
+                <div className="p-4 rounded-xl border border-amber-200 bg-amber-50 text-xs font-bold text-amber-950 text-center el-tab-enter">
                   الطالب يراجع دكتور المادة، والدكتور يراجع رئيس القسم.
                 </div>
               )}

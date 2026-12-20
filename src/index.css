@@ -73,3 +73,140 @@
 ::-webkit-scrollbar-thumb:hover {
   background: #94a3b8;
 }
+
+/* Smooth UI & User Guide Animations */
+@keyframes elFadeIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes elPopUp {
+  from {
+    opacity: 0;
+    transform: translateY(14px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes elSlideFade {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes elFloatSlow {
+  0%, 100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-4px);
+  }
+}
+
+@keyframes elGuidePulse {
+  0%, 100% {
+    box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.28);
+  }
+  50% {
+    box-shadow: 0 0 0 6px rgba(16, 185, 129, 0);
+  }
+}
+
+.el-modal-backdrop {
+  animation: elFadeIn 200ms ease-out both;
+}
+
+.el-modal-sheet {
+  animation: elPopUp 280ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.el-tab-enter {
+  animation: elSlideFade 260ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.el-stagger-1 {
+  animation: elSlideFade 320ms cubic-bezier(0.16, 1, 0.3, 1) 40ms both;
+}
+.el-stagger-2 {
+  animation: elSlideFade 320ms cubic-bezier(0.16, 1, 0.3, 1) 90ms both;
+}
+.el-stagger-3 {
+  animation: elSlideFade 320ms cubic-bezier(0.16, 1, 0.3, 1) 140ms both;
+}
+.el-stagger-4 {
+  animation: elSlideFade 320ms cubic-bezier(0.16, 1, 0.3, 1) 190ms both;
+}
+.el-stagger-5 {
+  animation: elSlideFade 320ms cubic-bezier(0.16, 1, 0.3, 1) 240ms both;
+}
+.el-stagger-6 {
+  animation: elSlideFade 320ms cubic-bezier(0.16, 1, 0.3, 1) 290ms both;
+}
+
+.el-float-slow {
+  animation: elFloatSlow 3.4s ease-in-out infinite;
+}
+
+.el-guide-pulse {
+  animation: elGuidePulse 2.2s ease-in-out infinite;
+}
+
+.el-card-hover {
+  transition: transform 180ms cubic-bezier(0.16, 1, 0.3, 1), box-shadow 180ms ease, border-color 180ms ease;
+}
+
+.el-card-hover:hover {
+  transform: translateY(-2px);
+}
+
+.el-card-hover:active {
+  transform: scale(0.99);
+}
+
+.el-accordion-grid {
+  display: grid;
+  grid-template-rows: 0fr;
+  transition: grid-template-rows 240ms cubic-bezier(0.16, 1, 0.3, 1), opacity 200ms ease;
+  opacity: 0;
+}
+
+.el-accordion-grid[data-open="true"] {
+  grid-template-rows: 1fr;
+  opacity: 1;
+}
+
+.el-accordion-inner {
+  overflow: hidden;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .el-modal-backdrop,
+  .el-modal-sheet,
+  .el-tab-enter,
+  .el-stagger-1,
+  .el-stagger-2,
+  .el-stagger-3,
+  .el-stagger-4,
+  .el-stagger-5,
+  .el-stagger-6,
+  .el-float-slow,
+  .el-guide-pulse {
+    animation: none !important;
+  }
+  .el-card-hover,
+  .el-accordion-grid {
+    transition: none !important;
+  }
+}

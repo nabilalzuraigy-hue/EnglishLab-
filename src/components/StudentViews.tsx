@@ -143,6 +143,7 @@ interface StudentViewsProps {
   onUpdateFontScale: (scale: FontScaleMode) => void;
   onSaveLastRecording: (snapshot: LastRecordingSnapshot) => void;
   onOpenVoiceCheck: () => void;
+  onOpenUserGuide?: () => void;
   onToggleDailyStep: (stepKey: string) => void;
   onLogout?: () => void;
 }
@@ -203,6 +204,7 @@ export const StudentViews: React.FC<StudentViewsProps> = ({
   onUpdateFontScale,
   onSaveLastRecording,
   onOpenVoiceCheck,
+  onOpenUserGuide,
   onToggleDailyStep,
   onLogout,
 }) => {
@@ -988,15 +990,25 @@ export const StudentViews: React.FC<StudentViewsProps> = ({
                   </p>
                 </div>
 
-                <div className="pt-1">
+                <div className="pt-1 flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center gap-2.5">
                   <button
                     type="button"
                     onClick={handleStartTodayTask}
-                    className="w-full sm:w-auto min-h-[48px] px-7 py-3 rounded-xl bg-emerald-700 text-white font-bold text-sm hover:bg-emerald-800 transition-colors flex items-center justify-center gap-2 shadow-md"
+                    className="w-full sm:w-auto min-h-[48px] px-7 py-3 rounded-xl bg-emerald-700 text-white font-bold text-sm hover:bg-emerald-800 transition-colors flex items-center justify-center gap-2 shadow-md el-card-hover"
                   >
                     <Play className="w-4 h-4 fill-current" />
                     ابدأ مهمة اليوم الآن
                   </button>
+                  {onOpenUserGuide && (
+                    <button
+                      type="button"
+                      onClick={onOpenUserGuide}
+                      className="w-full sm:w-auto min-h-[48px] px-5 py-3 rounded-xl border border-[#0F294A]/20 bg-slate-50 text-[#0F294A] font-bold text-xs hover:bg-slate-100 transition-colors flex items-center justify-center gap-2 el-card-hover"
+                    >
+                      <BookOpen className="w-4 h-4 text-emerald-700 shrink-0" />
+                      <span>دليل المستخدم</span>
+                    </button>
+                  )}
                 </div>
               </div>
 
@@ -2971,7 +2983,18 @@ export const StudentViews: React.FC<StudentViewsProps> = ({
             {/* Install App Card */}
             <PWAInstallButton variant="card" />
 
-            {/* Help / Support Card */}
+            {/* User Guide & Help / Support Card */}
+            {onOpenUserGuide && (
+              <button
+                type="button"
+                onClick={onOpenUserGuide}
+                className="w-full min-h-[46px] px-4 py-2.5 rounded-xl border border-emerald-300 bg-emerald-50 text-xs font-extrabold text-[#0F294A] hover:bg-emerald-100 flex items-center justify-center gap-2 el-card-hover"
+              >
+                <BookOpen className="w-4 h-4 text-emerald-700 shrink-0" />
+                <span>دليل المستخدم (شرح تفاعلي للخطوات)</span>
+              </button>
+            )}
+
             <div className="space-y-2">
               <button
                 type="button"
@@ -2982,7 +3005,7 @@ export const StudentViews: React.FC<StudentViewsProps> = ({
                 عندي مشكلة
               </button>
               {showSupportHelp && (
-                <div className="p-4 rounded-xl border border-amber-200 bg-amber-50 text-xs font-bold text-amber-950 text-center">
+                <div className="p-4 rounded-xl border border-amber-200 bg-amber-50 text-xs font-bold text-amber-950 text-center el-tab-enter">
                   الطالب يراجع دكتور المادة، والدكتور يراجع رئيس القسم.
                 </div>
               )}

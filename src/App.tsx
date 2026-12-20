@@ -70,6 +70,7 @@ import { StaffTab, StaffViews } from "./components/StaffViews";
 import { LessonPlayerModal } from "./components/LessonPlayerModal";
 import { VoiceCheckModal } from "./components/VoiceCheckModal";
 import { PWAInstallButton } from "./components/PWAInstallButton";
+import { GuideSectionId, UserGuideModal } from "./components/UserGuideModal";
 
 function isHeadAccount(acc?: UserAccount): boolean {
   if (!acc) return false;
@@ -117,6 +118,7 @@ export default function App() {
   const [firebaseStatus, setFirebaseStatus] = useState<FirebaseRuntimeStatus>(() =>
     getFirebaseRuntimeStatus()
   );
+  const [showUserGuide, setShowUserGuide] = useState(false);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
 
   const isOnline = browserOnline && state.isOnlineSimulated;
@@ -915,14 +917,28 @@ export default function App() {
             </button>
           </form>
 
-          <div className="pt-2">
+          <div className="pt-2 space-y-2.5">
             <PWAInstallButton variant="login" />
+            <button
+              type="button"
+              onClick={() => setShowUserGuide(true)}
+              className="w-full min-h-[44px] px-4 py-2.5 rounded-2xl border border-slate-300 bg-slate-50 text-[#0F294A] text-xs font-bold hover:bg-slate-100 flex items-center justify-center gap-2 transition-colors el-card-hover"
+            >
+              <BookOpen className="w-4 h-4 text-emerald-700 shrink-0" />
+              <span>دليل المستخدم</span>
+            </button>
           </div>
 
           <div className="text-xs text-slate-500 border-t border-slate-100 pt-4 leading-relaxed">
             كودك تستلمه من رئيس القسم. يعمل دون إنترنت بالكامل على جوالك.
           </div>
         </div>
+        {showUserGuide && (
+          <UserGuideModal
+            initialSection="student"
+            onClose={() => setShowUserGuide(false)}
+          />
+        )}
       </div>
     );
   }
@@ -1291,6 +1307,7 @@ export default function App() {
             }}
             onSaveLastRecording={handleSaveLastRecording}
             onOpenVoiceCheck={() => setShowVoiceCheck(true)}
+            onOpenUserGuide={() => setShowUserGuide(true)}
             onLogout={handleLogout}
           />
         ) : (
@@ -1807,6 +1824,7 @@ export default function App() {
                 showToast("تعذّر قراءة ملف النسخة الاحتياطية.");
               }
             }}
+            onOpenUserGuide={() => setShowUserGuide(true)}
           />
         )}
       </main>
@@ -1971,6 +1989,15 @@ export default function App() {
             }));
             setShowVoiceCheck(false);
           }}
+        />
+      )}
+
+      {showUserGuide && (
+        <UserGuideModal
+          initialSection={
+            (isHead ? "head" : currentUser.role === "doctor" ? "doctor" : "student") as GuideSectionId
+          }
+          onClose={() => setShowUserGuide(false)}
         />
       )}
 
