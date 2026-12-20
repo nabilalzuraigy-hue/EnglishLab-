@@ -1068,7 +1068,7 @@ export default function App() {
                   ? setStudentTab("account")
                   : setStaffTab("account")
               }
-              className="min-h-[34px] sm:min-h-[38px] px-2 sm:px-3.5 py-1 sm:py-1.5 rounded-xl bg-[#0F294A] text-white text-[11px] sm:text-xs font-semibold hover:bg-blue-950 whitespace-nowrap shrink-0 flex items-center gap-1 sm:gap-1.5 max-w-[140px] sm:max-w-none"
+              className="min-h-[34px] sm:min-h-[38px] px-2 sm:px-3.5 py-1 sm:py-1.5 rounded-xl bg-[#0F294A] text-white text-[11px] sm:text-xs font-semibold hover:bg-blue-950 whitespace-nowrap shrink-0 flex items-center gap-1 sm:gap-1.5 max-w-[104px] min-[360px]:max-w-[138px] sm:max-w-none"
             >
               <UserCheck className="w-3.5 h-3.5 shrink-0" />
               <span className="truncate max-w-[92px] min-[400px]:max-w-[125px] sm:max-w-[180px]">

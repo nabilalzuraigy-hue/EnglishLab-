@@ -291,7 +291,7 @@ export const UserGuideModal: React.FC<UserGuideModalProps> = ({
                 </div>
 
                 {/* Step Selector Dots */}
-                <div className="grid grid-cols-9 gap-1">
+                <div className="grid grid-cols-5 sm:grid-cols-9 gap-1.5 sm:gap-1">
                   {LESSON_JOURNEY_STEPS.map((st, idx) => {
                     const selected = idx === journeyStepIdx;
                     const passed = idx < journeyStepIdx;

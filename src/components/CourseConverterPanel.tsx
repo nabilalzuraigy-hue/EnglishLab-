@@ -29,8 +29,9 @@ import {
   hydrateLessonPackage,
 } from "../services/learningEngineService";
 import {
-  preprocessPageImage,
-} from "../services/imagePreprocessService";
+  ExtractedFileResultItem,
+  extractTextFromUploadedFiles,
+} from "../services/documentExtractService";
 
 interface DetectedPageQuestion {
   promptEn: string;
@@ -109,16 +110,12 @@ export const CourseConverterPanel: React.FC<CourseConverterPanelProps> = ({
   const [difficulty, setDifficulty] = useState("متدرجة (4 سهل + 4 متوسط + 2 صعب)");
 
   // File Upload & Raw Text & OCR Review State
-  const [selectedFileMeta, setSelectedFileMeta] = useState<{
-    name: string;
-    sizeKb: number;
-    type: string;
-  } | null>(null);
+  const [selectedFilesList, setSelectedFilesList] = useState<ExtractedFileResultItem[]>([]);
   const [rawText, setRawText] = useState("");
   const [fileReadNotice, setFileReadNotice] = useState<string | null>(null);
   const [extractingPage, setExtractingPage] = useState(false);
-  const [enhancedPreviewUrl, setEnhancedPreviewUrl] = useState<string | null>(null);
-  const [imageAdjustments, setImageAdjustments] = useState<string[]>([]);
+  const [extractProgressText, setExtractProgressText] = useState<string | null>(null);
+  const [appendNextUpload, setAppendNextUpload] = useState(false);
   const [uncertainWords, setUncertainWords] = useState<string[]>([]);
   const [editingUncertainWord, setEditingUncertainWord] = useState<string | null>(null);
   const [uncertainReplacement, setUncertainReplacement] = useState("");
@@ -147,8 +144,7 @@ export const CourseConverterPanel: React.FC<CourseConverterPanelProps> = ({
 
   const resetFileState = () => {
     setFileReadNotice(null);
-    setEnhancedPreviewUrl(null);
-    setImageAdjustments([]);
+    setSelectedFilesList([]);
     setUncertainWords([]);
     setEditingUncertainWord(null);
     setUncertainReplacement("");
@@ -156,120 +152,82 @@ export const CourseConverterPanel: React.FC<CourseConverterPanelProps> = ({
   };
 
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
+    const fileList = Array.from(e.target.files || []);
     e.target.value = "";
-    if (!file) return;
+    if (fileList.length === 0) return;
 
-    resetFileState();
-    setSelectedFileMeta({
-      name: file.name,
-      sizeKb: Math.max(1, Math.round(file.size / 1024)),
-      type: file.type || "file",
-    });
+    const shouldAppend = appendNextUpload && rawText.trim().length > 0;
+    setAppendNextUpload(false);
 
-    const ext = file.name.split(".").pop()?.toLowerCase() || "";
-    const isImage =
-      file.type.startsWith("image/") ||
-      ["jpg", "jpeg", "png", "webp", "bmp", "heic"].includes(ext);
-
-    if (isImage) {
-      setExtractingPage(true);
-      try {
-        const prep = await preprocessPageImage(file);
-        setEnhancedPreviewUrl(prep.enhancedDataUrl);
-        setImageAdjustments(prep.adjustmentsAr);
-
-        if (prep.isTooBlank) {
-          setFileReadNotice(UNREADABLE_AR_MSG);
-          setExtractingPage(false);
-          return;
-        }
-
-        if (!isOnline) {
-          setFileReadNotice(
-            "تم تحسين الصورة وحفظها، لكن استخراج النص التلقائي يحتاج اتصالاً بالإنترنت. يمكنك لصق النص في المربع أدناه."
-          );
-          setExtractingPage(false);
-          return;
-        }
-
-        const resp = await fetch("/api/gemini/extract-page", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            imageBase64: prep.base64,
-            mimeType: prep.mimeType,
-          }),
-        });
-
-        if (!resp.ok) {
-          const errData = await resp.json().catch(() => ({}));
-          if (errData.error === "NO_API_KEY") {
-            setFileReadNotice(
-              "تم تجهيز وتحسين صورة الصفحة. الصق نص الصفحة في المربع أدناه للمراجعة والتحويل."
-            );
-          } else {
-            setFileReadNotice(UNREADABLE_AR_MSG);
-          }
-          setExtractingPage(false);
-          return;
-        }
-
-        const data = await resp.json();
-        if (!data.readable || !String(data.extractedText || "").trim()) {
-          setFileReadNotice(UNREADABLE_AR_MSG);
-        } else {
-          setRawText(String(data.extractedText).trim());
-          setUncertainWords(
-            Array.isArray(data.uncertainWords)
-              ? data.uncertainWords.map((w: unknown) => String(w).trim()).filter(Boolean)
-              : []
-          );
-          setDetectedQuestions(
-            Array.isArray(data.detectedQuestions) ? data.detectedQuestions : []
-          );
-          setStatusNotice(
-            "تم استخراج النص من الصفحة بعد تحسين الإضاءة والميلان. راجعه أو صحّح الكلمات المظللة ثم اضغط التالي."
-          );
-        }
-      } catch {
-        setFileReadNotice(UNREADABLE_AR_MSG);
-      } finally {
-        setExtractingPage(false);
-      }
-      return;
+    if (!shouldAppend) {
+      resetFileState();
+    } else {
+      setFileReadNotice(null);
     }
 
-    if (ext === "txt" || ext === "md") {
-      const reader = new FileReader();
-      reader.onload = () => {
-        if (typeof reader.result === "string") {
-          setRawText(reader.result);
-        }
-      };
-      reader.readAsText(file);
-    } else {
-      const reader = new FileReader();
-      reader.onload = () => {
-        const text = typeof reader.result === "string" ? reader.result : "";
-        const printable = text
-          .replace(/[^\x20-\x7E\u0600-\u06FF\n\r\t]/g, " ")
-          .replace(/\s{3,}/g, " ")
-          .trim();
-        if (printable.length > 60 && !printable.startsWith("%PDF") && !printable.includes("PK")) {
-          setRawText(printable);
-        } else {
-          setFileReadNotice(
-            "تعذّر استخراج النص تلقائياً من هذا الملف لأن تنسيقه منسّق أو مصوّر. تم حفظ الملف بنجاح، ويمكنك نسخ النص ولصقه في المربع أدناه للمتابعة."
+    setExtractingPage(true);
+    setExtractProgressText(
+      fileList.length > 1
+        ? `جارٍ معالجة ${fileList.length} صفحات/ملفات وتحويلها إلى نص...`
+        : `جارٍ قراءة "${fileList[0].name}" وتحويله إلى نص...`
+    );
+
+    try {
+      const result = await extractTextFromUploadedFiles(
+        fileList,
+        isOnline,
+        (idx, total, fileName) => {
+          setExtractProgressText(
+            total > 1
+              ? `جارٍ استخراج النص (${idx} من ${total}): ${fileName}`
+              : `جارٍ استخراج النص من: ${fileName}`
           );
         }
-      };
-      reader.onerror = () => {
-        setFileReadNotice(
-          "تعذّر قراءة هذا الملف على المتصفح. يرجى لصق نص المحاضرة في المربع أدناه للمتابعة."
+      );
+
+      setSelectedFilesList((prev) =>
+        shouldAppend ? [...prev, ...result.items] : result.items
+      );
+
+      if (result.combinedText) {
+        setRawText((prev) =>
+          shouldAppend && prev.trim()
+            ? `${prev.trim()}\n\n${result.combinedText}`
+            : result.combinedText
         );
-      };
-      reader.readAsText(file);
+      }
+
+      if (result.uncertainWords.length > 0) {
+        setUncertainWords((prev) =>
+          shouldAppend
+            ? Array.from(new Set([...prev, ...result.uncertainWords]))
+            : result.uncertainWords
+        );
+      }
+
+      if (result.detectedQuestions.length > 0) {
+        setDetectedQuestions((prev) =>
+          shouldAppend
+            ? [...prev, ...result.detectedQuestions]
+            : result.detectedQuestions
+        );
+      }
+
+      if (result.noticeAr) {
+        setFileReadNotice(result.noticeAr);
+      } else if (result.combinedText) {
+        const okCount = result.items.filter((it) => it.ok).length;
+        setStatusNotice(
+          okCount > 1
+            ? `تم استخراج النص من ${okCount} صفحات/ملفات ودمجها بنجاح. راجع النص أو أضف صفحات أخرى ثم اضغط التالي.`
+            : "تم استخراج النص من الملف بنجاح. راجعه أو عدّله ثم اضغط التالي."
+        );
+      }
+    } catch {
+      setFileReadNotice(UNREADABLE_AR_MSG);
+    } finally {
+      setExtractingPage(false);
+      setExtractProgressText(null);
     }
   };
 
@@ -770,79 +728,112 @@ export const CourseConverterPanel: React.FC<CourseConverterPanelProps> = ({
           </div>
 
           {/* Big Clear Upload Button */}
-          <div className="border-2 border-dashed border-slate-300 rounded-2xl p-6 text-center bg-slate-50/70 hover:bg-slate-100/70 transition-colors">
+          <div className="border-2 border-dashed border-slate-300 rounded-2xl p-5 sm:p-6 text-center bg-slate-50/70 hover:bg-slate-100/70 transition-colors">
             <input
               type="file"
               id="course-file-input"
               accept=".pdf,.doc,.docx,.txt,.md,image/*"
+              multiple
               onChange={handleFileChange}
               className="hidden"
             />
             <label
               htmlFor="course-file-input"
+              onClick={() => setAppendNextUpload(false)}
               className="cursor-pointer flex flex-col items-center justify-center gap-3"
             >
               <div className="w-14 h-14 rounded-2xl bg-[#0F294A] text-white flex items-center justify-center shadow-md">
                 <Upload className="w-7 h-7" />
               </div>
-              <div>
+              <div className="min-w-0 max-w-full">
                 <div className="text-base font-extrabold text-[#0F294A]">
-                  رفع ملف المادة
+                  رفع ملفات أو صور المادة (صفحة أو عدة صفحات)
                 </div>
-                <div className="text-xs text-slate-500 mt-1">
-                  يقبل PDF و Word و txt و md وصور صفحات المحاضرة (حتى المائلة أو الداكنة قليلاً)
+                <div className="text-xs text-slate-500 mt-1 leading-relaxed">
+                  يقبل صور الصفحات (تتحول تلقائياً إلى نص)، وPDF المصوّر أو النصي، وWord (.docx)، وtxt — ويمكن تحديد عدة صفحات معاً أو لصق نصوص طويلة أدناه.
                 </div>
               </div>
             </label>
           </div>
 
           {extractingPage && (
-            <div className="p-4 rounded-xl border border-blue-200 bg-blue-50 text-xs font-bold text-[#0F294A]">
-              جارٍ معالجة الصورة وتحسين الإضاءة والميلان واستخراج النص والأسئلة...
+            <div className="p-4 rounded-xl border border-blue-200 bg-blue-50 text-xs font-bold text-[#0F294A] break-words">
+              {extractProgressText ||
+                "جارٍ معالجة الصفحة وتحويل الصورة/الملف إلى نص واستخراج الأسئلة..."}
             </div>
           )}
 
-          {/* Chosen File Card */}
-          {selectedFileMeta && (
-            <div className="p-4 rounded-xl border border-emerald-200 bg-emerald-50/70 space-y-3 text-xs">
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <div className="flex items-center gap-2.5">
-                  <Paperclip className="w-5 h-5 text-emerald-700 shrink-0" />
-                  <div>
-                    <div className="font-bold text-slate-900">{selectedFileMeta.name}</div>
-                    <div className="text-slate-500 tabular-nums">
-                      الحجم: {selectedFileMeta.sizeKb} كيلوبايت
-                    </div>
-                  </div>
+          {/* Chosen Files List Card */}
+          {selectedFilesList.length > 0 && (
+            <div className="p-3.5 sm:p-4 rounded-xl border border-emerald-200 bg-emerald-50/70 space-y-3 text-xs min-w-0">
+              <div className="flex flex-wrap items-center justify-between gap-2 min-w-0">
+                <div className="font-extrabold text-emerald-950 flex items-center gap-1.5 min-w-0">
+                  <Paperclip className="w-4 h-4 text-emerald-700 shrink-0" />
+                  <span>الملفات المرفوعة ({selectedFilesList.length})</span>
                 </div>
-                <label
-                  htmlFor="course-file-input"
-                  className="cursor-pointer px-3.5 py-1.5 rounded-lg border border-slate-300 bg-white font-semibold text-slate-700 hover:bg-slate-50"
-                >
-                  تغيير الملف
-                </label>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <label
+                    htmlFor="course-file-input"
+                    onClick={() => setAppendNextUpload(true)}
+                    className="cursor-pointer px-3 py-1.5 rounded-lg border border-emerald-300 bg-white font-bold text-emerald-800 hover:bg-emerald-100"
+                  >
+                    + إضافة صفحات أخرى
+                  </label>
+                  <label
+                    htmlFor="course-file-input"
+                    onClick={() => setAppendNextUpload(false)}
+                    className="cursor-pointer px-3 py-1.5 rounded-lg border border-slate-300 bg-white font-semibold text-slate-700 hover:bg-slate-50"
+                  >
+                    استبدال الكل
+                  </label>
+                </div>
               </div>
 
-              {enhancedPreviewUrl && (
-                <div className="pt-2 border-t border-emerald-200/70 flex flex-wrap items-start gap-3">
-                  <img
-                    src={enhancedPreviewUrl}
-                    alt="الصفحة بعد التحسين التلقائي"
-                    className="w-24 h-28 object-cover rounded-lg border border-slate-300 bg-white shrink-0"
-                  />
-                  <div className="space-y-1">
-                    <div className="font-bold text-emerald-900 flex items-center gap-1.5">
-                      <ImageIcon className="w-4 h-4" />
-                      معالجة الصفحة تلقائياً:
+              <div className="space-y-2">
+                {selectedFilesList.map((item, idx) => (
+                  <div
+                    key={`${item.name}-${idx}`}
+                    className="p-2.5 rounded-xl bg-white border border-slate-200 flex items-start gap-2.5 min-w-0"
+                  >
+                    {item.enhancedPreviewUrl ? (
+                      <img
+                        src={item.enhancedPreviewUrl}
+                        alt={item.name}
+                        className="w-14 h-16 object-cover rounded-lg border border-slate-300 bg-white shrink-0"
+                      />
+                    ) : (
+                      <div className="w-9 h-9 rounded-lg bg-slate-100 flex items-center justify-center shrink-0">
+                        <ImageIcon className="w-4 h-4 text-[#0F294A]" />
+                      </div>
+                    )}
+                    <div className="min-w-0 flex-1 space-y-1">
+                      <div className="font-bold text-slate-900 text-xs leading-snug break-words [overflow-wrap:anywhere]">
+                        {item.name}
+                      </div>
+                      <div className="text-[11px] text-slate-500 tabular-nums flex flex-wrap items-center gap-2">
+                        <span>الحجم: {item.sizeKb} كيلوبايت</span>
+                        <span
+                          className={`font-bold ${
+                            item.ok ? "text-emerald-700" : "text-amber-700"
+                          }`}
+                        >
+                          {item.ok ? "✓ تحوّل إلى نص" : "تعذّر الاستخراج"}
+                        </span>
+                      </div>
+                      {item.adjustmentsAr.length > 0 && (
+                        <div className="text-[11px] text-slate-600 leading-snug">
+                          {item.adjustmentsAr.join(" · ")}
+                        </div>
+                      )}
+                      {item.errorAr && (
+                        <div className="text-[11px] text-amber-800 font-semibold leading-snug">
+                          {item.errorAr}
+                        </div>
+                      )}
                     </div>
-                    <ul className="text-[11px] text-slate-700 space-y-0.5">
-                      {imageAdjustments.map((adj, i) => (
-                        <li key={i}>• {adj}</li>
-                      ))}
-                    </ul>
                   </div>
-                </div>
-              )}
+                ))}
+              </div>
             </div>
           )}
 
@@ -866,28 +857,53 @@ export const CourseConverterPanel: React.FC<CourseConverterPanelProps> = ({
             </div>
           )}
 
-          {/* Textarea for Raw Text Review / Paste */}
+          {/* Textarea for Raw Text Review / Long Paste */}
           <div className="space-y-2">
-            <div className="flex items-center justify-between">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <label className="text-xs font-bold text-slate-700">
-                النص المستخرج للمراجعة والتعديل (أو الصق النص يدوياً):
+                النص المستخرج للمراجعة والتعديل (أو الصق نصوصاً طويلة يدوياً):
               </label>
-              <button
-                type="button"
-                onClick={() => setRawText(SAMPLE_LECTURE)}
-                className="text-xs font-semibold text-emerald-700 hover:underline"
-              >
-                استخدام نص تجريبي جاهز
-              </button>
+              <div className="flex items-center gap-3">
+                {rawText.trim().length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setRawText("");
+                      resetFileState();
+                    }}
+                    className="text-xs font-semibold text-rose-700 hover:underline"
+                  >
+                    مسح النص
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setRawText(SAMPLE_LECTURE)}
+                  className="text-xs font-semibold text-emerald-700 hover:underline"
+                >
+                  استخدام نص تجريبي جاهز
+                </button>
+              </div>
             </div>
             <textarea
-              rows={8}
+              rows={9}
               value={rawText}
               onChange={(e) => setRawText(e.target.value)}
-              placeholder="الصق نص المحاضرة هنا بالإنجليزية مع أي شروحات أو أمثلة..."
-              className="w-full p-4 rounded-2xl border border-slate-300 font-en text-sm text-slate-800 bg-slate-50/50 focus:outline-none focus:border-[#0F294A]"
+              placeholder="الصق نص المحاضرة هنا (يدعم النصوص الطويلة ومتعددة الصفحات) أو ارفع صوراً/ملفات بالأعلى..."
+              className="w-full p-3.5 sm:p-4 rounded-2xl border border-slate-300 font-en text-sm text-slate-800 bg-slate-50/50 focus:outline-none focus:border-[#0F294A] resize-y"
               dir="ltr"
             />
+            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500 tabular-nums">
+              <span>
+                عدد الكلمات:{" "}
+                <strong className="text-slate-700">
+                  {rawText.trim() ? rawText.trim().split(/\s+/).length : 0}
+                </strong>{" "}
+                · الحروف:{" "}
+                <strong className="text-slate-700">{rawText.length}</strong>
+              </span>
+              <span>يستوعب حتى ٢٤٬٠٠٠ حرف من عدة صفحات متصلة</span>
+            </div>
           </div>
 
           {/* Actions */}
@@ -1220,7 +1236,6 @@ export const CourseConverterPanel: React.FC<CourseConverterPanelProps> = ({
               onClick={() => {
                 setDraftLesson(null);
                 setRawText("");
-                setSelectedFileMeta(null);
                 resetFileState();
                 setPublishedDone(false);
                 setStep(1);

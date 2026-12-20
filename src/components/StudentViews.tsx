@@ -3092,7 +3092,7 @@ export const StudentViews: React.FC<StudentViewsProps> = ({
               </div>
             ) : (
               <div className="space-y-4">
-                <div className="grid grid-cols-4 gap-1.5 text-[11px] font-bold">
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 text-[11px] font-bold">
                   {(
                     [
                       { id: "reading", label: "1. القراءة" },

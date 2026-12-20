@@ -3,15 +3,16 @@ import express from "express";
 import fs from "fs";
 import path from "path";
 import { fileURLToPath } from "url";
+import zlib from "zlib";
 import { GoogleGenAI } from "@google/genai";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const app = express();
-app.use(express.json({ limit: "12mb" }));
+app.use(express.json({ limit: "25mb" }));
 
-const MODEL_NAME = "gemini-4-hydrogen";
+const MODEL_NAME = "gemini-helium";
 
 function getAiClient(): GoogleGenAI | null {
   const apiKey = process.env.GEMINI_API_KEY;
@@ -94,7 +95,7 @@ Allowed question types: ${(questionTypes || ["mcq", "tf", "fill", "order", "mean
 
 Raw lecture text:
 """
-${rawText.slice(0, 6000)}
+${rawText.slice(0, 24000)}
 """
 
 Requirements:
@@ -697,15 +698,66 @@ Return valid JSON only.`;
   }
 });
 
+function extractDocxXmlText(buffer: Buffer): string {
+  const results: string[] = [];
+  let offset = 0;
+  while (offset + 30 <= buffer.length) {
+    // ZIP Local File Header signature: 0x04034b50
+    if (buffer.readUInt32LE(offset) !== 0x04034b50) {
+      offset += 1;
+      continue;
+    }
+    const compression = buffer.readUInt16LE(offset + 8);
+    const compressedSize = buffer.readUInt32LE(offset + 18);
+    const nameLen = buffer.readUInt16LE(offset + 26);
+    const extraLen = buffer.readUInt16LE(offset + 28);
+    const nameStart = offset + 30;
+    const nameEnd = nameStart + nameLen;
+    const dataStart = nameEnd + extraLen;
+    if (dataStart + compressedSize > buffer.length) break;
+
+    const fileName = buffer.subarray(nameStart, nameEnd).toString("utf8");
+    const payload = buffer.subarray(dataStart, dataStart + compressedSize);
+    if (fileName === "word/document.xml") {
+      try {
+        const xmlBuf = compression === 8 ? zlib.inflateRawSync(payload) : payload;
+        const xml = xmlBuf.toString("utf8");
+        const clean = xml
+          .replace(/<\/w:p>/g, "\n")
+          .replace(/<w:br[^>]*\/>/g, "\n")
+          .replace(/<w:tab[^>]*\/>/g, " ")
+          .replace(/<[^>]+>/g, "")
+          .replace(/&amp;/g, "&")
+          .replace(/&lt;/g, "<")
+          .replace(/&gt;/g, ">")
+          .replace(/&quot;/g, "\"")
+          .replace(/&apos;/g, "'")
+          .replace(/[ \t]{2,}/g, " ")
+          .replace(/\n{3,}/g, "\n\n")
+          .trim();
+        if (clean) results.push(clean);
+      } catch {
+        // Ignore malformed entry
+      }
+      break;
+    }
+    offset = dataStart + Math.max(1, compressedSize);
+  }
+  return results.join("\n\n").trim();
+}
+
 app.post("/api/gemini/extract-page", async (req, res) => {
   try {
     const ai = getAiClient();
-    const { imageBase64, mimeType } = req.body as {
+    const { imageBase64, fileBase64, mimeType, fileName } = req.body as {
       imageBase64?: string;
+      fileBase64?: string;
       mimeType?: string;
+      fileName?: string;
     };
 
-    if (!imageBase64 || imageBase64.length < 100) {
+    const rawBase64 = fileBase64 || imageBase64;
+    if (!rawBase64 || rawBase64.length < 32) {
       res.status(400).json({
         readable: false,
         errorAr: "هذه الصفحة ما انقرأت، جرّب صورة أوضح أو الصق نصها.",
@@ -713,37 +765,82 @@ app.post("/api/gemini/extract-page", async (req, res) => {
       return;
     }
 
+    const cleanBase64 = rawBase64.replace(/^data:[^;]+;base64,/, "");
+    const lowerName = (fileName || "").toLowerCase();
+    const resolvedMime = (mimeType || "").toLowerCase();
+
+    // Handle Word .docx locally on server without needing external libs
+    if (
+      lowerName.endsWith(".docx") ||
+      resolvedMime.includes("wordprocessingml")
+    ) {
+      const buf = Buffer.from(cleanBase64, "base64");
+      const docxText = extractDocxXmlText(buf);
+      if (docxText.length >= 10) {
+        res.json({
+          readable: true,
+          extractedText: docxText,
+          uncertainWords: [],
+          hasAnswers: false,
+          detectedQuestions: [],
+        });
+      } else {
+        res.json({
+          readable: false,
+          errorAr: "تعذّر قراءة ملف Word هذا. تأكد أن الملف بصيغة docx غير محمي بكلمة مرور أو الصق النص يدوياً.",
+        });
+      }
+      return;
+    }
+
     if (!ai) {
       res.status(503).json({
         readable: false,
         code: "NO_API_KEY",
-        errorAr: "قراءة الصور التلقائية غير مفعلة حالياً — الصق نص الصفحة بالأسفل للمتابعة.",
+        errorAr: "قراءة الصور والملفات المصورة غير مفعلة حالياً — الصق النص بالأسفل للمتابعة.",
       });
       return;
     }
 
-    const cleanBase64 = imageBase64.replace(/^data:image\/\w+;base64,/, "");
+    const isPdf = resolvedMime === "application/pdf" || lowerName.endsWith(".pdf");
+    const mediaPart = isPdf
+      ? {
+          type: "document" as const,
+          data: cleanBase64,
+          mime_type: "application/pdf",
+        }
+      : {
+          type: "image" as const,
+          data: cleanBase64,
+          mime_type: mimeType || "image/jpeg",
+        };
+
+    const extractionPrompt = isPdf
+      ? `Extract ALL readable text (English and/or Arabic), headings, paragraphs, exercises/questions, and answers from ALL pages of this PDF document (whether digital text or scanned page images).
+Preserve the original wording faithfully and separate pages cleanly. Only set readable=false if every page is genuinely blank or completely illegible.
+If readable=true:
+1. Return the full extracted text across all pages in "extractedText".
+2. In "uncertainWords", list up to 12 exact words that looked blurry or uncertain (empty array if crisp).
+3. In "detectedQuestions", extract any exercises/questions visible with their options and answer if visible.`
+      : `Extract the printed or handwritten academic text (English and/or Arabic), exercises/questions, and answers (if shown on the page) from this page photo or image.
+Be very forgiving of slight tilt, shadows, uneven lighting, or normal camera phone quality. Only set readable=false if the page is genuinely illegible/blank/completely blurred.
+If readable=true:
+1. Return the full clean passage text in "extractedText" (including questions/answers nicely formatted if present).
+2. In "uncertainWords", list up to 12 exact words from extractedText that looked slightly blurry, faint, or uncertain so the professor can tap and verify them quickly.
+3. In "detectedQuestions", extract any exercises/questions visible on the page with their options and answer if visible.`;
+
     const interaction = await withTimeout(
       ai.interactions.create({
         model: MODEL_NAME,
         input: [
           {
             type: "text",
-            text: `Extract the printed or handwritten academic English lecture text, exercises/questions, and answers (if shown on the page) from this textbook/notebook page photo.
-Be very forgiving of slight tilt, shadows, uneven lighting, or normal camera phone quality. Only set readable=false if the page is genuinely illegible/blank/completely blurred.
-If readable=true:
-1. Return the full clean passage text in "extractedText" (including questions/answers nicely formatted if present).
-2. In "uncertainWords", list up to 12 exact words from extractedText that looked slightly blurry, faint, or uncertain so the professor can tap and verify them quickly.
-3. In "detectedQuestions", extract any exercises/questions visible on the page with their options and answer if visible.`,
+            text: extractionPrompt,
           },
-          {
-            type: "image",
-            data: cleanBase64,
-            mime_type: mimeType || "image/jpeg",
-          },
+          mediaPart,
         ],
         system_instruction:
-          "Extract all legible text from university page images accurately. Return valid JSON only.",
+          "Extract all legible text from university page images and PDF documents accurately, whether the pages are scanned photos or digital text. Return valid JSON only.",
         generation_config: { thinking_level: "low" },
         store: false,
         response_format: {
@@ -773,7 +870,7 @@ If readable=true:
           },
         },
       }),
-      35000,
+      isPdf ? 45000 : 35000,
       "extract-page"
     );
 
@@ -794,7 +891,7 @@ If readable=true:
       detectedQuestions?: Array<{ promptEn: string; options: string[]; answer?: string }>;
     };
 
-    if (!parsed.readable || !parsed.extractedText || parsed.extractedText.trim().length < 15) {
+    if (!parsed.readable || !parsed.extractedText || parsed.extractedText.trim().length < 10) {
       res.json({
         readable: false,
         errorAr: "هذه الصفحة ما انقرأت، جرّب صورة أوضح أو الصق نصها.",
@@ -812,7 +909,7 @@ If readable=true:
   } catch {
     res.json({
       readable: false,
-      errorAr: "هذه الصفحة ما انقرأت، جرّب صورة أوضح أو الصق نصها.",
+      errorAr: "تعذّر استخراج النص من هذا الملف. جرّب صورة أوضح أو الصق النص يدوياً.",
     });
   }
 });

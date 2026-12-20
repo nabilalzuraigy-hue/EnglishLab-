@@ -65,6 +65,7 @@ import {
 } from "../services/learningEngineService";
 
 import { BidiText } from "./BidiText";
+import { extractTextFromUploadedFiles } from "../services/documentExtractService";
 
 export type StaffTab = "my_subject" | "converter" | "analytics" | "manage" | "archive" | "account";
 
@@ -243,6 +244,8 @@ export const StaffViews: React.FC<StaffViewsProps> = ({
   const [storyVocabText, setStoryVocabText] = useState("");
   const [storyRawText, setStoryRawText] = useState("");
   const [storyGraded, setStoryGraded] = useState(false);
+  const [storyExtracting, setStoryExtracting] = useState(false);
+  const [storyExtractProgress, setStoryExtractProgress] = useState<string | null>(null);
   const [assigningLibStoryId, setAssigningLibStoryId] = useState<string | null>(null);
 
   // Filters
@@ -410,18 +413,52 @@ export const StaffViews: React.FC<StaffViewsProps> = ({
     return state.lessons.filter((l) => l.kind === "story" && isDemoLesson(l));
   }, [state.lessons]);
 
-  const handleStoryFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result === "string") {
-        setStoryRawText(reader.result.slice(0, 6000));
-        onNotify(`تم تحميل نص القصة من "${file.name}".`);
-      }
-    };
-    reader.readAsText(file);
+  const handleStoryFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const fileList = Array.from(e.target.files || []);
     e.target.value = "";
+    if (fileList.length === 0) return;
+
+    setStoryExtracting(true);
+    setStoryExtractProgress(
+      fileList.length > 1
+        ? `جارٍ استخراج نص القصة من ${fileList.length} صفحات/ملفات...`
+        : `جارٍ استخراج نص القصة من "${fileList[0].name}"...`
+    );
+
+    try {
+      const result = await extractTextFromUploadedFiles(
+        fileList,
+        isOnline,
+        (idx, total, fileName) => {
+          setStoryExtractProgress(
+            total > 1
+              ? `جارٍ استخراج القصة (${idx} من ${total}): ${fileName}`
+              : `جارٍ استخراج القصة من: ${fileName}`
+          );
+        }
+      );
+
+      if (result.combinedText) {
+        setStoryRawText((prev) =>
+          prev.trim()
+            ? `${prev.trim()}\n\n${result.combinedText}`.slice(0, 24000)
+            : result.combinedText.slice(0, 24000)
+        );
+        const okCount = result.items.filter((it) => it.ok).length;
+        onNotify(
+          okCount > 1
+            ? `تم استخراج ودمج ${okCount} صفحات/ملفات داخل نص القصة.`
+            : `تم استخراج نص القصة من "${fileList[0].name}" بنجاح.`
+        );
+      } else if (result.noticeAr) {
+        onNotify(result.noticeAr);
+      }
+    } catch {
+      onNotify("تعذّر استخراج النص من ملف القصة. يمكنك لصق النص مباشرة.");
+    } finally {
+      setStoryExtracting(false);
+      setStoryExtractProgress(null);
+    }
   };
 
   const handleSaveDoctorStory = (status: "draft" | "published") => {
@@ -950,24 +987,31 @@ export const StaffViews: React.FC<StaffViewsProps> = ({
                 </div>
                 <div className="space-y-1.5 text-xs">
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <label className="font-bold text-slate-700">نص القصة بالإنجليزية (أو ارفع ملفاً):</label>
+                    <label className="font-bold text-slate-700">نص القصة بالإنجليزية (أو ارفع صوراً/ملفات):</label>
                     <label className="cursor-pointer px-3 py-1 rounded-lg border border-slate-300 bg-white font-bold text-[#0F294A] hover:bg-slate-50 inline-flex items-center gap-1">
                       <Upload className="w-3.5 h-3.5" />
-                      رفع ملف القصة
+                      {storyExtracting ? "جارٍ الاستخراج..." : "رفع ملف أو صور القصة"}
                       <input
                         type="file"
-                        accept=".txt,.md,.doc,.docx,.pdf"
+                        accept=".txt,.md,.doc,.docx,.pdf,image/*"
+                        multiple
+                        disabled={storyExtracting}
                         onChange={handleStoryFileUpload}
                         className="hidden"
                       />
                     </label>
                   </div>
+                  {storyExtracting && storyExtractProgress && (
+                    <div className="p-2.5 rounded-xl border border-blue-200 bg-blue-50 text-[11px] font-bold text-[#0F294A] break-words">
+                      {storyExtractProgress}
+                    </div>
+                  )}
                   <textarea
-                    rows={4}
+                    rows={5}
                     value={storyRawText}
                     onChange={(e) => setStoryRawText(e.target.value)}
-                    placeholder="Write or paste the English story text here..."
-                    className="w-full p-3 rounded-xl border border-slate-300 bg-white font-en text-xs"
+                    placeholder="Write or paste a short or long English story text here, or upload page photos / PDF..."
+                    className="w-full p-3 rounded-xl border border-slate-300 bg-white font-en text-xs resize-y"
                     dir="ltr"
                   />
                 </div>
