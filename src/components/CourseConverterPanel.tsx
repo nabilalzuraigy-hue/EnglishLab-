@@ -904,6 +904,11 @@ export const CourseConverterPanel: React.FC<CourseConverterPanelProps> = ({
               </span>
               <span>يستوعب حتى ٢٤٬٠٠٠ حرف من عدة صفحات متصلة</span>
             </div>
+
+            <div className="p-3.5 rounded-xl border border-sky-200 bg-sky-50/70 text-xs text-sky-950 leading-relaxed">
+              <strong>ملاحظة حول الاستماع للملفات الطويلة (٥–١٠ صفحات):</strong>{" "}
+              يولّد النظام لكل وحدة نص استماع مركّزاً (١٢٠ إلى ٢٠٠ كلمة — قرابة دقيقة إلى دقيقتين) يلخّص أفكار الصفحات حتى لا يطول الاستماع على الطالب، مع حفظ النص الكامل في الوحدة والأرشيف. وإذا أردت تغطية صوتية أوسع دون اختصار، قسّم الملف الطويل إلى وحدات أصغر (٣–٥ صفحات لكل وحدة).
+            </div>
           </div>
 
           {/* Actions */}
@@ -1009,6 +1014,20 @@ export const CourseConverterPanel: React.FC<CourseConverterPanelProps> = ({
                 كل وحدة أو قصة تنقص من رصيد اليوم ويتجدد غداً
               </span>
             </div>
+          </div>
+
+          {/* Generated Listening Duration Note */}
+          <div className="p-3.5 rounded-xl border border-sky-200 bg-sky-50/70 text-xs text-sky-950 leading-relaxed">
+            <strong>ملاحظة الاستماع المولّد:</strong>{" "}
+            طول نص الاستماع لهذه الوحدة{" "}
+            <strong className="tabular-nums">
+              {draftLesson.listeningPassage.trim().split(/\s+/).filter(Boolean).length}
+            </strong>{" "}
+            كلمة (مدة استماع مستهدفة قرابة{" "}
+            <strong className="tabular-nums">
+              {Math.max(1, Math.round(draftLesson.listeningTargetSeconds / 60))}
+            </strong>{" "}
+            {Math.round(draftLesson.listeningTargetSeconds / 60) > 2 ? "دقائق" : "دقيقة"})؛ لأن النظام يركّز الاستماع في خلاصة تعليمية مناسبة للطالب بدلاً من قراءة ٥–١٠ صفحات متواصلة، بينما يُحفظ النص الأصلي كاملاً في الوحدة والأرشيف.
           </div>
 
           {/* Publish Timing & Attempts Controls */}
