@@ -12,7 +12,12 @@ const __dirname = path.dirname(__filename);
 const app = express();
 app.use(express.json({ limit: "25mb" }));
 
-const MODEL_NAME = "gemini-helium";
+const MODEL_NAME = "gemini-3.5-flash-lite";
+const MODEL_CANDIDATES = [
+  "gemini-3.5-flash-lite",
+  "gemini-helium",
+  "gemini-4-hydrogen",
+] as const;
 
 function getAiClient(): GoogleGenAI | null {
   const apiKey = process.env.GEMINI_API_KEY;
@@ -37,6 +42,51 @@ async function withTimeout<T>(promise: Promise<T>, ms: number, label: string): P
   } finally {
     if (timer) clearTimeout(timer);
   }
+}
+
+function stripJsonFences(text: string): string {
+  const trimmed = text.trim();
+  const match = trimmed.match(/^```(?:json)?\s*([\s\S]*?)\s*```$/i);
+  return match ? match[1].trim() : trimmed;
+}
+
+async function runJsonInteractionWithFallback<T = Record<string, unknown>>(
+  ai: GoogleGenAI,
+  params: Omit<
+    Parameters<GoogleGenAI["interactions"]["create"]>[0],
+    "model" | "generation_config" | "store" | "stream"
+  >,
+  perModelTimeoutMs: number,
+  label: string
+): Promise<{ parsed: T; model: string }> {
+  let lastError: unknown;
+  for (const model of MODEL_CANDIDATES) {
+    try {
+      const thinkingLevel = model === "gemini-3.5-flash-lite" ? "minimal" : "low";
+      const interaction = await withTimeout(
+        ai.interactions.create({
+          ...params,
+          model,
+          generation_config: { thinking_level: thinkingLevel },
+          store: false,
+          stream: false,
+        }),
+        perModelTimeoutMs,
+        `${label}:${model}`
+      );
+      const rawText = interaction.output_text?.trim();
+      if (!rawText) {
+        throw new Error(`Empty output from ${model} (${label})`);
+      }
+      const parsed = JSON.parse(stripJsonFences(rawText)) as T;
+      return { parsed, model };
+    } catch (err) {
+      lastError = err;
+    }
+  }
+  throw lastError instanceof Error
+    ? lastError
+    : new Error(`All available models failed (${label})`);
 }
 
 app.get("/api/health", (_req, res) => {
@@ -107,14 +157,12 @@ Requirements:
 6. Create 1 two-line summary prompt in English & Arabic.
 7. Create exactly 10 exam-style questions matching Year ${year} level: 4 easy, 4 medium, 2 hard. Include mixed types (mcq with 4 options, tf with ["True","False"], fill with 4 options, order where options are shuffled words and correctAnswer is the exact joined sentence, meaning with 4 Arabic/English options). Each question must have a 1-line Arabic explanation (explanationAr), a Socratic Arabic hint (hintAr), and a similarQuestion object ({ promptEn, options, correctAnswer, explanationAr }) for adaptive recovery.`;
 
-    const interaction = await withTimeout(
-      ai.interactions.create({
-        model: MODEL_NAME,
+    const { parsed, model: usedModel } = await runJsonInteractionWithFallback<Record<string, unknown>>(
+      ai,
+      {
         input: prompt,
         system_instruction:
           "Return valid JSON only matching the requested schema. Keep Arabic explanations concise, academic, and clear for Arab university students.",
-        generation_config: { thinking_level: "low" },
-        store: false,
       response_format: {
         type: "text",
         mime_type: "application/json",
@@ -229,19 +277,12 @@ Requirements:
           ],
         },
       },
-    }),
-    40000,
-    "convert-course"
-  );
+      },
+      22000,
+      "convert-course"
+    );
 
-    const jsonText = interaction.output_text?.trim();
-    if (!jsonText) {
-      res.status(502).json({ error: "لم يُرجع الخادم مخرجات نصية صالحة." });
-      return;
-    }
-
-    const parsed = JSON.parse(jsonText);
-    res.json({ lesson: parsed, model: MODEL_NAME });
+    res.json({ lesson: parsed, model: usedModel });
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : "خطأ غير متوقع في الخادم";
     res.status(500).json({ error: message });
@@ -270,14 +311,12 @@ app.post("/api/gemini/grade-summary", async (req, res) => {
       return;
     }
 
-    const interaction = await withTimeout(
-      ai.interactions.create({
-        model: MODEL_NAME,
+    const { parsed } = await runJsonInteractionWithFallback<Record<string, unknown>>(
+      ai,
+      {
         input: `Reference lesson text:\n"""${passage.slice(0, 2500)}"""\n\nStudent (${cefrLevel}) two-line summary:\n"""${studentSummary.slice(0, 1000)}"""\n\nEvaluate the summary using Socratic feedback in Arabic.`,
         system_instruction:
           "You are an encouraging university English professor in Yemen. Grade the student's 2-line summary from 0 to 100. Give strengthsAr (1 sentence), improvementsAr (1-2 sentences in Arabic pointing out any grammar/meaning gaps without harshness), socraticHintAr (1 guiding question to help them refine it), and correctedExampleEn (an improved 2-sentence English version).",
-        generation_config: { thinking_level: "low" },
-        store: false,
         response_format: {
           type: "text",
           mime_type: "application/json",
@@ -299,12 +338,11 @@ app.post("/api/gemini/grade-summary", async (req, res) => {
             ],
           },
         },
-      }),
-      25000,
+      },
+      12000,
       "grade-summary"
     );
 
-    const parsed = JSON.parse(interaction.output_text?.trim() || "{}");
     res.json(parsed);
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : "فشل تصحيح التلخيص";
@@ -345,14 +383,12 @@ Student latest reply: "${userMessage}"
 
 Respond as a Socratic English tutor. Praise what worked, if there is a grammar/word mistake do NOT immediately rewrite the whole answer—give a short Arabic hint and let the student notice, then ask 1 brief natural follow-up question in English (1-2 sentences max). If turnNumber >= 5, wrap up warmly.`;
 
-    const interaction = await withTimeout(
-      ai.interactions.create({
-        model: MODEL_NAME,
+    const { parsed } = await runJsonInteractionWithFallback<Record<string, unknown>>(
+      ai,
+      {
         input: prompt,
         system_instruction:
           "You are a Socratic English conversation tutor for Arab university students. Keep English replies short (max 30 words) so Web Speech speaks them clearly. Never give away full quiz answers before the student tries.",
-        generation_config: { thinking_level: "low" },
-        store: false,
         response_format: {
           type: "text",
           mime_type: "application/json",
@@ -380,12 +416,11 @@ Respond as a Socratic English tutor. Praise what worked, if there is a grammar/w
             required: ["replyEn", "hintAr", "feedbackAr", "detectedErrors"],
           },
         },
-      }),
-      25000,
+      },
+      12000,
       "socratic-chat"
     );
 
-    const parsed = JSON.parse(interaction.output_text?.trim() || "{}");
     res.json(parsed);
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : "فشل الحوار التفاعلي";
@@ -468,14 +503,12 @@ STRICT RULES FOR STORY, DIALOGUE & QUESTIONS:
 
 Return valid JSON only.`;
 
-    const interaction = await withTimeout(
-      ai.interactions.create({
-        model: MODEL_NAME,
+    const { parsed, model: usedModel } = await runJsonInteractionWithFallback<Record<string, any>>(
+      ai,
+      {
         input: prompt,
         system_instruction:
           "Return strict valid JSON only. Keep every question strictly grounded in listeningPassage with exact verbatim evidenceSentenceEn sentences, close tempting distractors, and 1-line Arabic explanations.",
-        generation_config: { thinking_level: "low" },
-        store: false,
       response_format: {
         type: "text",
         mime_type: "application/json",
@@ -594,12 +627,10 @@ Return valid JSON only.`;
           ],
         },
       },
-    }),
-    40000,
-    "generate-story"
-  );
-
-    const parsed = JSON.parse(interaction.output_text?.trim() || "{}");
+      },
+      24000,
+      "generate-story"
+    );
 
     // Automatic Post-Generation Validator:
     // 1. Verify answers/evidence exist inside the story passage
@@ -691,7 +722,7 @@ Return valid JSON only.`;
       ],
     };
 
-    res.json({ story: parsed, model: MODEL_NAME });
+    res.json({ story: parsed, model: usedModel });
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : "فشل توليد القصة";
     res.status(500).json({ error: message });
@@ -829,9 +860,15 @@ If readable=true:
 2. In "uncertainWords", list up to 12 exact words from extractedText that looked slightly blurry, faint, or uncertain so the professor can tap and verify them quickly.
 3. In "detectedQuestions", extract any exercises/questions visible on the page with their options and answer if visible.`;
 
-    const interaction = await withTimeout(
-      ai.interactions.create({
-        model: MODEL_NAME,
+    const { parsed } = await runJsonInteractionWithFallback<{
+      readable: boolean;
+      extractedText: string;
+      uncertainWords?: string[];
+      hasAnswers?: boolean;
+      detectedQuestions?: Array<{ promptEn: string; options: string[]; answer?: string }>;
+    }>(
+      ai,
+      {
         input: [
           {
             type: "text",
@@ -841,8 +878,6 @@ If readable=true:
         ],
         system_instruction:
           "Extract all legible text from university page images and PDF documents accurately, whether the pages are scanned photos or digital text. Return valid JSON only.",
-        generation_config: { thinking_level: "low" },
-        store: false,
         response_format: {
           type: "text",
           mime_type: "application/json",
@@ -869,27 +904,10 @@ If readable=true:
             required: ["readable", "extractedText", "uncertainWords", "hasAnswers", "detectedQuestions"],
           },
         },
-      }),
-      isPdf ? 45000 : 35000,
+      },
+      isPdf ? 28000 : 20000,
       "extract-page"
     );
-
-    const jsonText = interaction.output_text?.trim();
-    if (!jsonText) {
-      res.json({
-        readable: false,
-        errorAr: "هذه الصفحة ما انقرأت، جرّب صورة أوضح أو الصق نصها.",
-      });
-      return;
-    }
-
-    const parsed = JSON.parse(jsonText) as {
-      readable: boolean;
-      extractedText: string;
-      uncertainWords?: string[];
-      hasAnswers?: boolean;
-      detectedQuestions?: Array<{ promptEn: string; options: string[]; answer?: string }>;
-    };
 
     if (!parsed.readable || !parsed.extractedText || parsed.extractedText.trim().length < 10) {
       res.json({
@@ -921,7 +939,7 @@ async function startServer() {
   if (!isProd) {
     const { createServer } = await import("vite");
     const vite = await createServer({
-      server: { middlewareMode: true },
+      server: { middlewareMode: true, hmr: false, ws: false },
       appType: "spa",
     });
     app.use(vite.middlewares);

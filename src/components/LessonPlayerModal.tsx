@@ -824,19 +824,28 @@ export const LessonPlayerModal: React.FC<LessonPlayerModalProps> = ({
       onConsumeGeminiQuota(cacheKey, replyData, true);
     } else if (isOnline && geminiRemaining > 0) {
       try {
-        const resp = await fetch("/api/gemini/socratic-chat", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            topic: lesson.titleEn,
-            cefrLevel: user.cefr,
-            history: nextHistory.map((m) => ({ sender: m.sender, text: m.text })),
-            userMessage: text,
-            turnNumber,
-          }),
-        });
-        if (resp.ok) {
-          replyData = await resp.json();
+        const controller = new AbortController();
+        const timer = window.setTimeout(() => controller.abort(), 18000);
+        let resp: Response;
+        try {
+          resp = await fetch("/api/gemini/socratic-chat", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            signal: controller.signal,
+            body: JSON.stringify({
+              topic: lesson.titleEn,
+              cefrLevel: user.cefr,
+              history: nextHistory.map((m) => ({ sender: m.sender, text: m.text })),
+              userMessage: text,
+              turnNumber,
+            }),
+          });
+        } finally {
+          window.clearTimeout(timer);
+        }
+        const parsed = resp.ok ? await resp.json().catch(() => null) : null;
+        if (parsed && typeof parsed === "object" && typeof parsed.replyEn === "string" && parsed.replyEn.trim()) {
+          replyData = parsed;
           onConsumeGeminiQuota(cacheKey, replyData, false);
         } else {
           replyData = socraticLocalReply(text, turnNumber);

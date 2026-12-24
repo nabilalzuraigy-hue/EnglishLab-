@@ -329,25 +329,34 @@ export const CourseConverterPanel: React.FC<CourseConverterPanelProps> = ({
 
     if (isOnline && geminiRemaining > 0) {
       try {
-        const resp = await fetch("/api/gemini/convert-course", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            rawText,
-            subjectName: selectedSubject.nameEn,
-            year,
-            semester,
-            cefrLevel: cefr,
-            difficulty,
-            questionTypes: ["mcq", "tf", "fill", "order", "meaning"],
-          }),
-        });
+        const controller = new AbortController();
+        const timer = window.setTimeout(() => controller.abort(), 48000);
+        let resp: Response;
+        try {
+          resp = await fetch("/api/gemini/convert-course", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            signal: controller.signal,
+            body: JSON.stringify({
+              rawText,
+              subjectName: selectedSubject.nameEn,
+              year,
+              semester,
+              cefrLevel: cefr,
+              difficulty,
+              questionTypes: ["mcq", "tf", "fill", "order", "meaning"],
+            }),
+          });
+        } finally {
+          window.clearTimeout(timer);
+        }
 
         if (resp.ok) {
-          const data = await resp.json();
-          const g = data.lesson;
-          const packaged: LessonPackage = mergeDetectedQuestionsIntoLesson({
-            id: `les-gem-${Date.now().toString(36)}`,
+          const data = await resp.json().catch(() => null);
+          const g = data?.lesson;
+          if (g && typeof g === "object" && typeof g.listeningPassage === "string" && g.listeningPassage.trim().length > 0) {
+            const packaged: LessonPackage = mergeDetectedQuestionsIntoLesson({
+              id: `les-gem-${Date.now().toString(36)}`,
             kind: "curriculum",
             subjectId: selectedSubject.id,
             unitNumber: 2,
@@ -402,13 +411,14 @@ export const CourseConverterPanel: React.FC<CourseConverterPanelProps> = ({
               explanationAr: String(q.explanationAr || ""),
               similarQuestion: q.similarQuestion as LessonPackage["questions"][0]["similarQuestion"],
             })),
-          });
-          onConsumeGeminiQuota(cacheKey, packaged, false);
-          setDraftLesson(packaged);
-          setStatusNotice("تم تجهيز الدرس التفاعلي بنجاح! راجع المحتوى ثم اعتمده للنشر.");
-          setConverting(false);
-          setStep(3);
-          return;
+            });
+            onConsumeGeminiQuota(cacheKey, packaged, false);
+            setDraftLesson(packaged);
+            setStatusNotice("تم تجهيز الدرس التفاعلي بنجاح! راجع المحتوى ثم اعتمده للنشر.");
+            setConverting(false);
+            setStep(3);
+            return;
+          }
         }
       } catch {
         // Fallback handled below
