@@ -33,7 +33,7 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
 
   const buttonClass =
     variant === "login"
-      ? "w-full min-h-[44px] px-4 py-2.5 rounded-2xl border border-emerald-300 bg-emerald-50 text-emerald-900 text-xs font-bold hover:bg-emerald-100 flex items-center justify-center gap-2 transition-colors"
+      ? "w-full min-h-[44px] px-4 py-2.5 rounded-2xl border border-emerald-200/90 bg-emerald-50/90 text-emerald-900 text-xs font-bold hover:bg-emerald-100/90 flex items-center justify-center gap-2 transition-colors whitespace-nowrap el-card-hover"
       : variant === "card"
       ? "w-full sm:w-auto min-h-[42px] px-5 py-2 rounded-xl border border-emerald-300 bg-emerald-50 text-emerald-900 text-xs font-bold hover:bg-emerald-100 flex items-center justify-center gap-2 transition-colors"
       : "min-h-[34px] px-2 sm:px-3 py-1 rounded-xl border border-emerald-200 bg-emerald-50 text-emerald-900 text-[11px] sm:text-xs font-semibold hover:bg-emerald-100 whitespace-nowrap shrink-0 flex items-center gap-1";
