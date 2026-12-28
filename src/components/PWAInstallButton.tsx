@@ -18,7 +18,7 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
       return (
         <div className="w-full min-h-[44px] px-3 py-2 rounded-2xl border border-emerald-300/30 bg-emerald-400/15 text-emerald-100 text-xs font-bold flex items-center justify-center gap-1.5 whitespace-nowrap">
           <CheckCircle2 className="w-4 h-4 text-emerald-300 shrink-0" />
-          <span>التطبيق مثبّت على جهازك</span>
+          <span>مثبّت على جهازك</span>
         </div>
       );
     }

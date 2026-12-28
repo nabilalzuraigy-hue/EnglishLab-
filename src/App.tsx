@@ -869,7 +869,7 @@ export default function App() {
 
   if (!isLoggedIn) {
     return (
-      <div className="relative min-h-[100dvh] w-full max-w-full overflow-x-clip bg-gradient-to-br from-[#061224] via-[#0F294A] to-[#0A1F38] flex items-center justify-center p-4 sm:p-6">
+      <div className="relative min-h-[100dvh] w-full max-w-full overflow-x-clip bg-gradient-to-br from-[#061224] via-[#0F294A] to-[#0A1F38] flex items-center justify-center pt-[max(1rem,env(safe-area-inset-top))] pb-[max(1rem,env(safe-area-inset-bottom))] pl-[max(1rem,env(safe-area-inset-left))] pr-[max(1rem,env(safe-area-inset-right))]">
         {/* Ambient optical light fields for frosted glass depth */}
         <div
           aria-hidden="true"
@@ -882,33 +882,30 @@ export default function App() {
         </div>
 
         {/* Single Unified Luxury Glassmorphic Bento Card */}
-        <div className="relative z-10 w-full max-w-[430px] rounded-[30px] bg-white/[0.10] backdrop-blur-2xl border border-white/25 ring-1 ring-inset ring-white/15 shadow-[0_32px_90px_-20px_rgba(2,10,24,0.82)] p-3 sm:p-3.5 el-stagger-1">
-          <div className="grid grid-cols-2 gap-2.5">
-            {/* Brand Bento Tile */}
-            <div className="col-span-2 rounded-[22px] bg-white/[0.08] border border-white/15 px-4 py-3.5 flex items-center gap-3.5">
-              <div className="w-12 h-12 sm:w-14 sm:h-14 rounded-2xl bg-white border border-white/70 shadow-sm p-1 flex items-center justify-center shrink-0">
+        <div className="relative z-10 w-full max-w-[420px] min-w-0 rounded-[28px] sm:rounded-[30px] bg-white/[0.10] backdrop-blur-2xl border border-white/25 ring-1 ring-inset ring-white/15 shadow-[0_32px_90px_-20px_rgba(2,10,24,0.82)] p-3 sm:p-3.5 el-stagger-1">
+          <div className="grid grid-cols-2 gap-2.5 min-w-0">
+            {/* Centered Identity Bento Tile */}
+            <div className="col-span-2 rounded-[22px] bg-white/[0.08] border border-white/15 px-4 py-4 flex flex-col items-center justify-center text-center gap-1.5 min-w-0">
+              <div className="w-16 h-16 sm:w-[72px] sm:h-[72px] mx-auto rounded-2xl bg-white border border-white/80 shadow-sm p-1.5 flex items-center justify-center shrink-0 mb-0.5">
                 <img
                   src="/department-header-icon.png"
-                  alt="قسم اللغة الإنجليزية - جامعة إب"
+                  alt="قسم اللغة الإنجليزية - كلية إب"
                   className="w-full h-full object-contain rounded-xl"
                 />
               </div>
-              <div className="min-w-0 text-right">
-                <div className="text-xl sm:text-2xl font-extrabold text-white tracking-tight font-en leading-tight">
-                  EnglishLab
-                </div>
-                <p className="text-[11px] sm:text-xs text-slate-200/90 font-semibold mt-0.5 truncate">
-                  قسم اللغة الإنجليزية
-                  <span aria-hidden="true" className="mx-1.5 text-white/35">
-                    ·
-                  </span>
-                  جامعة إب
-                </p>
+              <div className="text-base sm:text-lg font-extrabold text-white leading-snug">
+                قسم اللغة الإنجليزية
+              </div>
+              <div className="text-xs sm:text-sm font-semibold text-emerald-200/95 leading-snug">
+                كلية إب
+              </div>
+              <div className="text-[11px] font-en font-semibold tracking-wide text-slate-300/80 pt-0.5">
+                EnglishLab
               </div>
             </div>
 
             {/* Primary Pearl-Glass Login Tile */}
-            <div className="col-span-2 rounded-[22px] bg-white/[0.94] backdrop-blur-xl border border-white/70 shadow-[0_14px_34px_-16px_rgba(2,10,24,0.5)] p-4 sm:p-5">
+            <div className="col-span-2 min-w-0 rounded-[22px] bg-white/[0.94] backdrop-blur-xl border border-white/70 shadow-[0_14px_34px_-16px_rgba(2,10,24,0.5)] p-4 sm:p-5">
               <form
                 onSubmit={(e) => {
                   e.preventDefault();
@@ -932,14 +929,14 @@ export default function App() {
                     onChange={(e) => setCodeInput(e.target.value)}
                     placeholder="أدخل الكود هنا"
                     autoComplete="username"
-                    className="w-full min-h-[48px] px-4 py-3 rounded-2xl border border-slate-200 bg-white text-base font-mono-num uppercase text-slate-900 placeholder:font-sans placeholder:normal-case placeholder:tracking-normal placeholder:text-slate-400 text-right focus:outline-none focus:ring-4 focus:ring-[#0F294A]/10 focus:border-[#0F294A] transition-all"
+                    className="w-full min-w-0 min-h-[48px] px-4 py-3 rounded-2xl border border-slate-200 bg-white text-base font-mono-num uppercase text-slate-900 placeholder:font-sans placeholder:normal-case placeholder:tracking-normal placeholder:text-slate-400 text-right focus:outline-none focus:ring-4 focus:ring-[#0F294A]/10 focus:border-[#0F294A] transition-all"
                   />
                 </div>
 
                 {codeError && (
                   <div
                     role="alert"
-                    className="p-3 rounded-xl border border-rose-200 bg-rose-50 text-xs text-rose-800 font-semibold"
+                    className="p-3 rounded-xl border border-rose-200 bg-rose-50 text-xs text-rose-800 font-semibold leading-relaxed"
                   >
                     {codeError}
                   </div>
@@ -956,14 +953,14 @@ export default function App() {
             </div>
 
             {/* Action Bento Tile Row */}
-            <div className="col-span-2 grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            <div className="col-span-2 min-w-0 grid grid-cols-1 min-[390px]:grid-cols-2 gap-2.5">
               <div className="min-w-0">
                 <PWAInstallButton variant="login" />
               </div>
               <button
                 type="button"
                 onClick={() => setShowUserGuide(true)}
-                className="w-full min-h-[44px] px-4 py-2 rounded-2xl border border-white/20 bg-white/[0.10] text-white text-xs font-bold hover:bg-white/[0.18] flex items-center justify-center gap-2 transition-colors whitespace-nowrap el-card-hover"
+                className="w-full min-h-[44px] px-3 py-2 rounded-2xl border border-white/20 bg-white/[0.10] text-white text-xs font-bold hover:bg-white/[0.18] flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap el-card-hover"
               >
                 <BookOpen className="w-4 h-4 text-emerald-300 shrink-0" />
                 <span>دليل المستخدم</span>
@@ -971,29 +968,29 @@ export default function App() {
             </div>
 
             {/* Compact 3-Column Feature Strip Inside Same Card */}
-            <div className="col-span-2 grid grid-cols-3 gap-2">
-              <div className="rounded-2xl bg-white/[0.07] border border-white/12 px-2 py-2.5 flex flex-col items-center justify-center gap-1 text-center">
+            <div className="col-span-2 min-w-0 grid grid-cols-3 gap-2">
+              <div className="min-w-0 rounded-2xl bg-white/[0.07] border border-white/12 px-1.5 py-2.5 flex flex-col items-center justify-center gap-1 text-center">
                 <Headphones className="w-4 h-4 text-emerald-300 shrink-0" />
-                <span className="text-[11px] font-bold text-white/95 whitespace-nowrap">
+                <span className="text-[10.5px] sm:text-[11px] font-bold text-white/95 leading-tight">
                   استماع ونطق
                 </span>
               </div>
-              <div className="rounded-2xl bg-white/[0.07] border border-white/12 px-2 py-2.5 flex flex-col items-center justify-center gap-1 text-center">
+              <div className="min-w-0 rounded-2xl bg-white/[0.07] border border-white/12 px-1.5 py-2.5 flex flex-col items-center justify-center gap-1 text-center">
                 <WifiOff className="w-4 h-4 text-sky-300 shrink-0" />
-                <span className="text-[11px] font-bold text-white/95 whitespace-nowrap">
+                <span className="text-[10.5px] sm:text-[11px] font-bold text-white/95 leading-tight">
                   دون إنترنت
                 </span>
               </div>
-              <div className="rounded-2xl bg-white/[0.07] border border-white/12 px-2 py-2.5 flex flex-col items-center justify-center gap-1 text-center">
+              <div className="min-w-0 rounded-2xl bg-white/[0.07] border border-white/12 px-1.5 py-2.5 flex flex-col items-center justify-center gap-1 text-center">
                 <Layers className="w-4 h-4 text-amber-200 shrink-0" />
-                <span className="text-[11px] font-bold text-white/95 whitespace-nowrap">
+                <span className="text-[10.5px] sm:text-[11px] font-bold text-white/95 leading-tight">
                   بنك الأخطاء
                 </span>
               </div>
             </div>
 
             {/* Subtle Footer Line */}
-            <div className="col-span-2 text-[11px] text-slate-300/85 text-center pt-1 pb-0.5 leading-relaxed">
+            <div className="col-span-2 text-[11px] text-slate-300/85 text-center pt-0.5 pb-0.5 leading-relaxed px-1">
               كودك تستلمه من رئيس القسم
               <span aria-hidden="true" className="mx-1.5 text-white/30">
                 ·
@@ -1016,7 +1013,7 @@ export default function App() {
   const isHead = isHeadAccount(currentUser);
 
   return (
-    <div className="min-h-screen w-full max-w-full overflow-x-clip bg-slate-50 text-slate-900 pb-24 md:pb-8">
+    <div className="min-h-[100dvh] w-full max-w-full overflow-x-clip bg-slate-50 text-slate-900 pb-[calc(5.5rem+env(safe-area-inset-bottom,0px))] md:pb-8">
       {state.isAppFrozen && currentUser.role !== "admin" && (
         <div className="fixed inset-0 z-50 bg-slate-900/80 backdrop-blur-sm flex items-center justify-center p-4">
           <div className="bg-white rounded-2xl max-w-md w-full p-6 text-center space-y-4 shadow-2xl border border-rose-200">
@@ -1038,8 +1035,8 @@ export default function App() {
         </div>
       )}
       {/* TOP BAR (Strict 3-zone header: Brand — Nav Links — Single Primary Action) */}
-      <header className="sticky top-0 z-30 h-14 w-full bg-white/95 backdrop-blur-md border-b border-slate-200 px-2.5 sm:px-6">
-        <div className="max-w-7xl mx-auto h-full flex items-center justify-between gap-2 sm:gap-6 min-w-0">
+      <header className="sticky top-0 z-30 w-full bg-white/95 backdrop-blur-md border-b border-slate-200 pt-[env(safe-area-inset-top,0px)] px-2.5 sm:px-6">
+        <div className="max-w-7xl mx-auto h-14 flex items-center justify-between gap-2 sm:gap-6 min-w-0">
           {/* Zone 1: Wordmark + Department Icon */}
           <button
             type="button"
@@ -1900,9 +1897,9 @@ export default function App() {
       </main>
 
       {/* MOBILE BOTTOM TAB BAR (Thumb Zone, total sticky <= 15% height) */}
-      <nav className="md:hidden fixed bottom-0 inset-x-0 w-full max-w-full z-30 h-16 pb-safe bg-white/95 backdrop-blur-md border-t border-slate-200">
+      <nav className="md:hidden fixed bottom-0 inset-x-0 w-full max-w-full z-30 pb-safe bg-white/95 backdrop-blur-md border-t border-slate-200">
         {currentUser.role === "student" ? (
-          <div className="grid grid-cols-5 h-full w-full items-center">
+          <div className="grid grid-cols-5 h-16 w-full items-center">
             {(
               [
                 { id: "home", label: "اليوم", icon: Home },
@@ -1930,7 +1927,7 @@ export default function App() {
             })}
           </div>
         ) : (
-          <div className="grid grid-cols-3 h-full w-full items-center">
+          <div className="grid grid-cols-3 h-16 w-full items-center">
             {(
               (isHead
                 ? [
