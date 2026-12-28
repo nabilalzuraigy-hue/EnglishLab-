@@ -869,179 +869,136 @@ export default function App() {
 
   if (!isLoggedIn) {
     return (
-      <div className="relative min-h-screen w-full max-w-full overflow-x-clip bg-gradient-to-br from-[#061224] via-[#0F294A] to-[#0A1F38] flex items-center justify-center p-4 sm:p-6 lg:p-10">
+      <div className="relative min-h-[100dvh] w-full max-w-full overflow-x-clip bg-gradient-to-br from-[#061224] via-[#0F294A] to-[#0A1F38] flex items-center justify-center p-4 sm:p-6">
         {/* Ambient optical light fields for frosted glass depth */}
         <div
           aria-hidden="true"
           className="pointer-events-none absolute inset-0 overflow-hidden"
         >
-          <div className="absolute -top-28 -right-24 w-80 h-80 sm:w-[460px] sm:h-[460px] rounded-full bg-emerald-400/20 blur-3xl" />
-          <div className="absolute -bottom-32 -left-24 w-80 h-80 sm:w-[480px] sm:h-[480px] rounded-full bg-sky-400/18 blur-3xl" />
-          <div className="absolute top-1/3 left-1/3 w-64 h-64 rounded-full bg-amber-300/10 blur-3xl" />
-          <div className="absolute inset-0 bg-[linear-gradient(to_right,rgba(255,255,255,0.035)_1px,transparent_1px),linear-gradient(to_bottom,rgba(255,255,255,0.035)_1px,transparent_1px)] bg-[size:48px_48px]" />
+          <div className="absolute -top-24 -right-24 w-72 h-72 sm:w-[440px] sm:h-[440px] rounded-full bg-emerald-400/20 blur-3xl" />
+          <div className="absolute -bottom-24 -left-24 w-72 h-72 sm:w-[440px] sm:h-[440px] rounded-full bg-sky-400/18 blur-3xl" />
+          <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-64 h-64 rounded-full bg-amber-300/10 blur-3xl" />
+          <div className="absolute inset-0 bg-[linear-gradient(to_right,rgba(255,255,255,0.035)_1px,transparent_1px),linear-gradient(to_bottom,rgba(255,255,255,0.035)_1px,transparent_1px)] bg-[size:44px_44px]" />
         </div>
 
-        {/* Luxury Glassmorphic Bento Grid */}
-        <div className="relative z-10 w-full max-w-4xl grid grid-cols-1 md:grid-cols-12 gap-4 items-stretch">
-          {/* Primary Glass Login Card */}
-          <div className="md:col-span-7 order-1 min-w-0 rounded-[28px] bg-white/[0.92] backdrop-blur-2xl border border-white/60 shadow-[0_28px_80px_-24px_rgba(3,12,26,0.72)] p-6 sm:p-8 flex flex-col justify-between gap-6 el-stagger-1">
-            <div className="flex flex-col sm:flex-row sm:items-center gap-4 text-center sm:text-right">
-              <div className="w-16 h-16 sm:w-[72px] sm:h-[72px] mx-auto sm:mx-0 rounded-2xl bg-white border border-slate-200/80 shadow-sm p-1.5 flex items-center justify-center shrink-0">
+        {/* Single Unified Luxury Glassmorphic Bento Card */}
+        <div className="relative z-10 w-full max-w-[430px] rounded-[30px] bg-white/[0.10] backdrop-blur-2xl border border-white/25 ring-1 ring-inset ring-white/15 shadow-[0_32px_90px_-20px_rgba(2,10,24,0.82)] p-3 sm:p-3.5 el-stagger-1">
+          <div className="grid grid-cols-2 gap-2.5">
+            {/* Brand Bento Tile */}
+            <div className="col-span-2 rounded-[22px] bg-white/[0.08] border border-white/15 px-4 py-3.5 flex items-center gap-3.5">
+              <div className="w-12 h-12 sm:w-14 sm:h-14 rounded-2xl bg-white border border-white/70 shadow-sm p-1 flex items-center justify-center shrink-0">
                 <img
                   src="/department-header-icon.png"
                   alt="قسم اللغة الإنجليزية - جامعة إب"
                   className="w-full h-full object-contain rounded-xl"
                 />
               </div>
-              <div className="min-w-0">
-                <div className="text-2xl sm:text-3xl font-extrabold text-[#0F294A] tracking-tight font-en leading-tight">
+              <div className="min-w-0 text-right">
+                <div className="text-xl sm:text-2xl font-extrabold text-white tracking-tight font-en leading-tight">
                   EnglishLab
                 </div>
-                <p className="text-xs sm:text-sm text-slate-600 font-semibold mt-1">
-                  منصة تعلم اللغة الإنجليزية الجامعية
-                  <span aria-hidden="true" className="mx-1.5 text-slate-300">
+                <p className="text-[11px] sm:text-xs text-slate-200/90 font-semibold mt-0.5 truncate">
+                  قسم اللغة الإنجليزية
+                  <span aria-hidden="true" className="mx-1.5 text-white/35">
                     ·
                   </span>
-                  <span className="text-slate-500">جامعة إب</span>
+                  جامعة إب
                 </p>
               </div>
             </div>
 
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                switchRoleCode(codeInput);
-                setCodeInput("");
-              }}
-              className="space-y-4 text-right"
-            >
-              <div className="space-y-2">
-                <label
-                  htmlFor="login-code-input"
-                  className="text-xs font-bold text-slate-700 block"
-                >
-                  أدخل كودك الجامعي
-                </label>
-                <input
-                  id="login-code-input"
-                  type="text"
-                  value={codeInput}
-                  onChange={(e) => setCodeInput(e.target.value)}
-                  placeholder="أدخل الكود هنا..."
-                  autoComplete="username"
-                  className="w-full min-h-[52px] px-4 py-3.5 rounded-2xl border border-slate-200 bg-white/95 text-base font-mono-num uppercase text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-4 focus:ring-[#0F294A]/10 focus:border-[#0F294A] transition-all"
-                />
-              </div>
-
-              {codeError && (
-                <div
-                  role="alert"
-                  className="p-3.5 rounded-2xl border border-rose-200 bg-rose-50/95 text-xs text-rose-800 font-semibold"
-                >
-                  {codeError}
-                </div>
-              )}
-
-              <button
-                type="submit"
-                className="w-full min-h-[52px] px-5 py-3 rounded-2xl bg-[#0F294A] text-white font-bold text-base hover:bg-[#13355f] active:scale-[0.99] transition-all shadow-[0_14px_30px_-10px_rgba(15,41,74,0.65)] flex items-center justify-center gap-2 whitespace-nowrap"
+            {/* Primary Pearl-Glass Login Tile */}
+            <div className="col-span-2 rounded-[22px] bg-white/[0.94] backdrop-blur-xl border border-white/70 shadow-[0_14px_34px_-16px_rgba(2,10,24,0.5)] p-4 sm:p-5">
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  switchRoleCode(codeInput);
+                  setCodeInput("");
+                }}
+                className="space-y-3.5 text-right"
               >
-                <span>دخول المنصة</span>
-                <ArrowLeft className="w-4 h-4 shrink-0" />
-              </button>
-            </form>
+                <div className="space-y-1.5">
+                  <label
+                    htmlFor="login-code-input"
+                    className="text-xs font-bold text-slate-700 block"
+                  >
+                    أدخل كودك الجامعي
+                  </label>
+                  <input
+                    id="login-code-input"
+                    type="text"
+                    dir="rtl"
+                    value={codeInput}
+                    onChange={(e) => setCodeInput(e.target.value)}
+                    placeholder="أدخل الكود هنا"
+                    autoComplete="username"
+                    className="w-full min-h-[48px] px-4 py-3 rounded-2xl border border-slate-200 bg-white text-base font-mono-num uppercase text-slate-900 placeholder:font-sans placeholder:normal-case placeholder:tracking-normal placeholder:text-slate-400 text-right focus:outline-none focus:ring-4 focus:ring-[#0F294A]/10 focus:border-[#0F294A] transition-all"
+                  />
+                </div>
 
-            <div className="space-y-4">
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                <PWAInstallButton variant="login" />
+                {codeError && (
+                  <div
+                    role="alert"
+                    className="p-3 rounded-xl border border-rose-200 bg-rose-50 text-xs text-rose-800 font-semibold"
+                  >
+                    {codeError}
+                  </div>
+                )}
+
                 <button
-                  type="button"
-                  onClick={() => setShowUserGuide(true)}
-                  className="w-full min-h-[44px] px-4 py-2.5 rounded-2xl border border-slate-200/90 bg-slate-50/90 text-[#0F294A] text-xs font-bold hover:bg-white flex items-center justify-center gap-2 transition-colors whitespace-nowrap el-card-hover"
+                  type="submit"
+                  className="w-full min-h-[48px] px-5 py-2.5 rounded-2xl bg-[#0F294A] text-white font-bold text-sm sm:text-base hover:bg-[#13355f] active:scale-[0.99] transition-all shadow-[0_12px_24px_-10px_rgba(15,41,74,0.65)] flex items-center justify-center gap-2 whitespace-nowrap"
                 >
-                  <BookOpen className="w-4 h-4 text-emerald-700 shrink-0" />
-                  <span>دليل المستخدم</span>
+                  <span>دخول المنصة</span>
+                  <ArrowLeft className="w-4 h-4 shrink-0" />
                 </button>
-              </div>
-
-              <div className="text-xs text-slate-500 border-t border-slate-200/70 pt-3.5 leading-relaxed text-center sm:text-right">
-                كودك تستلمه من رئيس القسم
-                <span aria-hidden="true" className="mx-1.5 text-slate-300">
-                  ·
-                </span>
-                يعمل دون إنترنت بالكامل على جوالك
-              </div>
-            </div>
-          </div>
-
-          {/* Dark Frosted Glass Bento Showcase */}
-          <div className="md:col-span-5 order-2 min-w-0 grid grid-cols-2 gap-4 el-stagger-2">
-            {/* Hero Highlight Glass Tile */}
-            <div className="col-span-2 rounded-[26px] bg-white/[0.08] backdrop-blur-2xl border border-white/15 p-6 flex flex-col justify-between gap-4 shadow-[0_20px_50px_-20px_rgba(0,0,0,0.5)]">
-              <div className="text-[11px] font-semibold text-emerald-200/95 tracking-wide">
-                قسم اللغة الإنجليزية
-                <span aria-hidden="true" className="mx-1.5 text-white/30">
-                  ·
-                </span>
-                مختبر تفاعلي
-              </div>
-              <div className="space-y-2.5">
-                <h1 className="text-xl sm:text-2xl font-extrabold text-white leading-snug text-balance">
-                  مقرّرك الجامعي في تجربة تعلّم حديثة
-                </h1>
-                <p className="text-xs sm:text-[13px] text-slate-200/90 leading-relaxed">
-                  حوّل محاضرات المقرر إلى دروس استماع ومفردات وحوار تفاعلي مع تقييم فوري ومتابعة مستمرة لكل طالب.
-                </p>
-              </div>
+              </form>
             </div>
 
-            {/* Mini Glass Tile 1 */}
-            <div className="col-span-1 rounded-[22px] bg-white/[0.07] backdrop-blur-xl border border-white/15 p-4 flex flex-col justify-between gap-3 hover:bg-white/[0.11] transition-colors">
-              <div className="w-10 h-10 rounded-xl bg-emerald-400/15 border border-emerald-300/25 text-emerald-200 flex items-center justify-center shrink-0">
-                <Headphones className="w-5 h-5" />
+            {/* Action Bento Tile Row */}
+            <div className="col-span-2 grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <div className="min-w-0">
+                <PWAInstallButton variant="login" />
               </div>
-              <div className="space-y-1 min-w-0">
-                <div className="text-sm font-bold text-white leading-tight">
+              <button
+                type="button"
+                onClick={() => setShowUserGuide(true)}
+                className="w-full min-h-[44px] px-4 py-2 rounded-2xl border border-white/20 bg-white/[0.10] text-white text-xs font-bold hover:bg-white/[0.18] flex items-center justify-center gap-2 transition-colors whitespace-nowrap el-card-hover"
+              >
+                <BookOpen className="w-4 h-4 text-emerald-300 shrink-0" />
+                <span>دليل المستخدم</span>
+              </button>
+            </div>
+
+            {/* Compact 3-Column Feature Strip Inside Same Card */}
+            <div className="col-span-2 grid grid-cols-3 gap-2">
+              <div className="rounded-2xl bg-white/[0.07] border border-white/12 px-2 py-2.5 flex flex-col items-center justify-center gap-1 text-center">
+                <Headphones className="w-4 h-4 text-emerald-300 shrink-0" />
+                <span className="text-[11px] font-bold text-white/95 whitespace-nowrap">
                   استماع ونطق
-                </div>
-                <p className="text-[11px] text-slate-300/90 leading-relaxed">
-                  صوت واضح وسرعة بطيئة للتدريب
-                </p>
+                </span>
               </div>
-            </div>
-
-            {/* Mini Glass Tile 2 */}
-            <div className="col-span-1 rounded-[22px] bg-white/[0.07] backdrop-blur-xl border border-white/15 p-4 flex flex-col justify-between gap-3 hover:bg-white/[0.11] transition-colors">
-              <div className="w-10 h-10 rounded-xl bg-sky-400/15 border border-sky-300/25 text-sky-200 flex items-center justify-center shrink-0">
-                <WifiOff className="w-5 h-5" />
-              </div>
-              <div className="space-y-1 min-w-0">
-                <div className="text-sm font-bold text-white leading-tight">
+              <div className="rounded-2xl bg-white/[0.07] border border-white/12 px-2 py-2.5 flex flex-col items-center justify-center gap-1 text-center">
+                <WifiOff className="w-4 h-4 text-sky-300 shrink-0" />
+                <span className="text-[11px] font-bold text-white/95 whitespace-nowrap">
                   دون إنترنت
-                </div>
-                <p className="text-[11px] text-slate-300/90 leading-relaxed">
-                  حفظ محلي ومذاكرة في أي وقت
-                </p>
+                </span>
+              </div>
+              <div className="rounded-2xl bg-white/[0.07] border border-white/12 px-2 py-2.5 flex flex-col items-center justify-center gap-1 text-center">
+                <Layers className="w-4 h-4 text-amber-200 shrink-0" />
+                <span className="text-[11px] font-bold text-white/95 whitespace-nowrap">
+                  بنك الأخطاء
+                </span>
               </div>
             </div>
 
-            {/* Bottom Wide Glass Tile */}
-            <div className="col-span-2 rounded-[22px] bg-white/[0.07] backdrop-blur-xl border border-white/15 p-4 flex items-center gap-3.5 hover:bg-white/[0.11] transition-colors">
-              <div className="w-10 h-10 rounded-xl bg-amber-300/15 border border-amber-200/25 text-amber-200 flex items-center justify-center shrink-0">
-                <Layers className="w-5 h-5" />
-              </div>
-              <div className="min-w-0 space-y-0.5">
-                <div className="text-sm font-bold text-white leading-tight">
-                  بنك الأخطاء والأرشيف الشهري
-                </div>
-                <p className="text-[11px] text-slate-300/90 leading-relaxed">
-                  مراجعة مركّزة
-                  <span aria-hidden="true" className="mx-1.5 text-white/30">
-                    ·
-                  </span>
-                  تنظيم تلقائي حسب المستوى والفصل
-                </p>
-              </div>
+            {/* Subtle Footer Line */}
+            <div className="col-span-2 text-[11px] text-slate-300/85 text-center pt-1 pb-0.5 leading-relaxed">
+              كودك تستلمه من رئيس القسم
+              <span aria-hidden="true" className="mx-1.5 text-white/30">
+                ·
+              </span>
+              يعمل دون إنترنت على جوالك
             </div>
           </div>
         </div>
