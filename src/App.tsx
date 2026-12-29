@@ -889,7 +889,7 @@ export default function App() {
               <div className="w-16 h-16 sm:w-[72px] sm:h-[72px] mx-auto rounded-2xl bg-white border border-white/80 shadow-sm p-1.5 flex items-center justify-center shrink-0 mb-0.5">
                 <img
                   src="/department-header-icon.png"
-                  alt="قسم اللغة الإنجليزية - كلية إب"
+                  alt="قسم اللغة الإنجليزية - كلية التربية-جامعة إب"
                   className="w-full h-full object-contain rounded-xl"
                 />
               </div>
@@ -897,7 +897,7 @@ export default function App() {
                 قسم اللغة الإنجليزية
               </div>
               <div className="text-xs sm:text-sm font-semibold text-emerald-200/95 leading-snug">
-                كلية إب
+                كلية التربية-جامعة إب
               </div>
               <div className="text-[11px] font-en font-semibold tracking-wide text-slate-300/80 pt-0.5">
                 EnglishLab
