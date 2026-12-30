@@ -137,9 +137,11 @@ export default function App() {
   }, [state.fontScale]);
 
   useEffect(() => {
-    void testFirestoreConnection().then(setFirebaseStatus);
-    const unsub = subscribeToFirebaseAuth(() => {
+    const unsub = subscribeToFirebaseAuth((fbUser) => {
       setFirebaseStatus(getFirebaseRuntimeStatus());
+      if (fbUser && (typeof navigator === "undefined" || navigator.onLine)) {
+        void testFirestoreConnection().then(setFirebaseStatus);
+      }
     });
     return unsub;
   }, []);

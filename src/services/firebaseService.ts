@@ -278,6 +278,7 @@ export function ensureFirebaseInitialized(): {
       dbInstance = initializeFirestore(
         appInstance,
         {
+          experimentalAutoDetectLongPolling: true,
           localCache: persistentLocalCache({
             tabManager: persistentMultipleTabManager(),
           }),
@@ -317,13 +318,33 @@ export async function testFirestoreConnection(): Promise<FirebaseRuntimeStatus> 
     return getFirebaseRuntimeStatus();
   }
 
+  if (typeof navigator !== "undefined" && !navigator.onLine) {
+    lastConnectionState = "offline";
+    lastInitError =
+      "الجهاز أوفلاين حالياً — يعمل التطبيق بالتخزين المحلي حتى يعود الاتصال.";
+    return getFirebaseRuntimeStatus();
+  }
+
+  let timer: ReturnType<typeof setTimeout> | undefined;
   try {
-    await getDocFromServer(doc(db, "test", "connection"));
+    await Promise.race([
+      getDocFromServer(doc(db, "test", "connection")),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(
+          () => reject(new Error("the client is offline (timeout)")),
+          5000
+        );
+      }),
+    ]);
     lastConnectionState = "connected";
     lastInitError = null;
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : String(err);
-    if (msg.includes("the client is offline") || msg.includes("unavailable")) {
+    if (
+      msg.includes("the client is offline") ||
+      msg.includes("unavailable") ||
+      msg.includes("Could not reach Cloud Firestore")
+    ) {
       lastConnectionState = "offline";
       lastInitError =
         "الجهاز أوفلاين أو لم يتم الوصول لـ Firestore بعد — التخزين المحلي متاح.";
@@ -335,6 +356,8 @@ export async function testFirestoreConnection(): Promise<FirebaseRuntimeStatus> 
       lastConnectionState = "config_error";
       lastInitError = msg;
     }
+  } finally {
+    if (timer) clearTimeout(timer);
   }
 
   return {
