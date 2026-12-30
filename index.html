@@ -20,6 +20,20 @@
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
+    <script>
+      window.__elDeferredPrompt = null;
+      window.__elAppInstalled = false;
+      window.addEventListener('beforeinstallprompt', function (e) {
+        e.preventDefault();
+        window.__elDeferredPrompt = e;
+        window.dispatchEvent(new CustomEvent('el-pwa-state-change'));
+      });
+      window.addEventListener('appinstalled', function () {
+        window.__elDeferredPrompt = null;
+        window.__elAppInstalled = true;
+        window.dispatchEvent(new CustomEvent('el-pwa-state-change'));
+      });
+    </script>
   </head>
   <body class="bg-slate-50 text-slate-900 antialiased selection:bg-emerald-100 selection:text-emerald-900">
     <div id="root"></div>
