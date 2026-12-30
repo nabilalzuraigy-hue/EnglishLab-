@@ -17,6 +17,8 @@
     overflow-x: clip;
     max-width: 100%;
     width: 100%;
+    overscroll-behavior: none;
+    overscroll-behavior-y: none;
   }
 
   body {
@@ -26,12 +28,22 @@
     overflow-x: clip;
     max-width: 100%;
     width: 100%;
+    overscroll-behavior: none;
+    overscroll-behavior-y: none;
   }
 
   #root {
     overflow-x: clip;
     max-width: 100%;
     width: 100%;
+    overscroll-behavior: none;
+    overscroll-behavior-y: none;
+  }
+
+  .overflow-y-auto,
+  .overflow-auto {
+    overscroll-behavior: contain;
+    overscroll-behavior-y: contain;
   }
 }
 
