@@ -16,8 +16,8 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
     if (variant === "header") return null;
     if (variant === "login") {
       return (
-        <div className="w-full min-h-[44px] px-3 py-2 rounded-2xl border border-emerald-300/30 bg-emerald-400/15 text-emerald-100 text-xs font-bold flex items-center justify-center gap-1.5 whitespace-nowrap">
-          <CheckCircle2 className="w-4 h-4 text-emerald-300 shrink-0" />
+        <div className="w-full min-h-[44px] px-3 py-2 rounded-2xl border border-emerald-200 bg-emerald-50/90 text-emerald-900 text-xs font-bold flex items-center justify-center gap-1.5 whitespace-nowrap">
+          <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0" />
           <span>مثبّت على جهازك</span>
         </div>
       );
@@ -41,7 +41,7 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
 
   const buttonClass =
     variant === "login"
-      ? "w-full min-h-[44px] px-4 py-2 rounded-2xl border border-emerald-300/30 bg-emerald-400/15 text-emerald-100 text-xs font-bold hover:bg-emerald-400/25 flex items-center justify-center gap-2 transition-colors whitespace-nowrap el-card-hover"
+      ? "w-full min-h-[44px] px-4 py-2 rounded-2xl border border-emerald-200 bg-emerald-50/90 text-emerald-900 text-xs font-bold hover:bg-emerald-100 flex items-center justify-center gap-2 transition-colors whitespace-nowrap el-card-hover"
       : variant === "card"
       ? "w-full sm:w-auto min-h-[42px] px-5 py-2 rounded-xl border border-emerald-300 bg-emerald-50 text-emerald-900 text-xs font-bold hover:bg-emerald-100 flex items-center justify-center gap-2 transition-colors"
       : "min-h-[34px] px-2 sm:px-3 py-1 rounded-xl border border-emerald-200 bg-emerald-50 text-emerald-900 text-[11px] sm:text-xs font-semibold hover:bg-emerald-100 whitespace-nowrap shrink-0 flex items-center gap-1";

@@ -881,31 +881,31 @@ export default function App() {
           <div className="absolute inset-0 bg-[linear-gradient(to_right,rgba(255,255,255,0.035)_1px,transparent_1px),linear-gradient(to_bottom,rgba(255,255,255,0.035)_1px,transparent_1px)] bg-[size:44px_44px]" />
         </div>
 
-        {/* Single Unified Luxury Glassmorphic Bento Card */}
-        <div className="relative z-10 w-full max-w-[420px] min-w-0 rounded-[28px] sm:rounded-[30px] bg-white/[0.10] backdrop-blur-2xl border border-white/25 ring-1 ring-inset ring-white/15 shadow-[0_32px_90px_-20px_rgba(2,10,24,0.82)] p-3 sm:p-3.5 el-stagger-1">
+        {/* Single Unified Light Frosted Glass Bento Card */}
+        <div className="relative z-10 w-full max-w-[420px] min-w-0 rounded-[28px] sm:rounded-[30px] bg-white/[0.84] backdrop-blur-2xl border border-white/80 ring-1 ring-inset ring-white/90 shadow-[0_32px_80px_-20px_rgba(2,10,24,0.58)] p-3 sm:p-3.5 el-stagger-1">
           <div className="grid grid-cols-2 gap-2.5 min-w-0">
             {/* Centered Identity Bento Tile */}
-            <div className="col-span-2 rounded-[22px] bg-white/[0.08] border border-white/15 px-4 py-4 flex flex-col items-center justify-center text-center gap-1.5 min-w-0">
-              <div className="w-16 h-16 sm:w-[72px] sm:h-[72px] mx-auto rounded-2xl bg-white border border-white/80 shadow-sm p-1.5 flex items-center justify-center shrink-0 mb-0.5">
+            <div className="col-span-2 rounded-[22px] bg-white/75 border border-slate-200/80 px-4 py-4 flex flex-col items-center justify-center text-center gap-1.5 min-w-0">
+              <div className="w-16 h-16 sm:w-[72px] sm:h-[72px] mx-auto rounded-2xl bg-white border border-slate-200/90 shadow-xs p-1.5 flex items-center justify-center shrink-0 mb-0.5">
                 <img
                   src="/department-header-icon.png"
                   alt="قسم اللغة الإنجليزية - كلية التربية-جامعة إب"
                   className="w-full h-full object-contain rounded-xl"
                 />
               </div>
-              <div className="text-base sm:text-lg font-extrabold text-white leading-snug">
+              <div className="text-base sm:text-lg font-extrabold text-[#0F294A] leading-snug">
                 قسم اللغة الإنجليزية
               </div>
-              <div className="text-xs sm:text-sm font-semibold text-emerald-200/95 leading-snug">
+              <div className="text-xs sm:text-sm font-semibold text-emerald-800 leading-snug">
                 كلية التربية-جامعة إب
               </div>
-              <div className="text-[11px] font-en font-semibold tracking-wide text-slate-300/80 pt-0.5">
+              <div className="text-[11px] font-en font-semibold tracking-wide text-slate-500 pt-0.5">
                 EnglishLab
               </div>
             </div>
 
-            {/* Primary Pearl-Glass Login Tile */}
-            <div className="col-span-2 min-w-0 rounded-[22px] bg-white/[0.94] backdrop-blur-xl border border-white/70 shadow-[0_14px_34px_-16px_rgba(2,10,24,0.5)] p-4 sm:p-5">
+            {/* Primary White Login Tile */}
+            <div className="col-span-2 min-w-0 rounded-[22px] bg-white border border-slate-200/85 shadow-[0_12px_28px_-16px_rgba(15,41,74,0.22)] p-4 sm:p-5">
               <form
                 onSubmit={(e) => {
                   e.preventDefault();
@@ -929,7 +929,7 @@ export default function App() {
                     onChange={(e) => setCodeInput(e.target.value)}
                     placeholder="أدخل الكود هنا"
                     autoComplete="username"
-                    className="w-full min-w-0 min-h-[48px] px-4 py-3 rounded-2xl border border-slate-200 bg-white text-base font-mono-num uppercase text-slate-900 placeholder:font-sans placeholder:normal-case placeholder:tracking-normal placeholder:text-slate-400 text-right focus:outline-none focus:ring-4 focus:ring-[#0F294A]/10 focus:border-[#0F294A] transition-all"
+                    className="w-full min-w-0 min-h-[48px] px-4 py-3 rounded-2xl border border-slate-200 bg-slate-50/70 text-base font-mono-num uppercase text-slate-900 placeholder:font-sans placeholder:normal-case placeholder:tracking-normal placeholder:text-slate-400 text-right focus:bg-white focus:outline-none focus:ring-4 focus:ring-[#0F294A]/10 focus:border-[#0F294A] transition-all"
                   />
                 </div>
 
@@ -944,7 +944,7 @@ export default function App() {
 
                 <button
                   type="submit"
-                  className="w-full min-h-[48px] px-5 py-2.5 rounded-2xl bg-[#0F294A] text-white font-bold text-sm sm:text-base hover:bg-[#13355f] active:scale-[0.99] transition-all shadow-[0_12px_24px_-10px_rgba(15,41,74,0.65)] flex items-center justify-center gap-2 whitespace-nowrap"
+                  className="w-full min-h-[48px] px-5 py-2.5 rounded-2xl bg-[#0F294A] text-white font-bold text-sm sm:text-base hover:bg-[#13355f] active:scale-[0.99] transition-all shadow-[0_12px_24px_-10px_rgba(15,41,74,0.55)] flex items-center justify-center gap-2 whitespace-nowrap"
                 >
                   <span>دخول المنصة</span>
                   <ArrowLeft className="w-4 h-4 shrink-0" />
@@ -960,39 +960,39 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => setShowUserGuide(true)}
-                className="w-full min-h-[44px] px-3 py-2 rounded-2xl border border-white/20 bg-white/[0.10] text-white text-xs font-bold hover:bg-white/[0.18] flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap el-card-hover"
+                className="w-full min-h-[44px] px-3 py-2 rounded-2xl border border-slate-200/90 bg-white/85 text-[#0F294A] text-xs font-bold hover:bg-white flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap el-card-hover"
               >
-                <BookOpen className="w-4 h-4 text-emerald-300 shrink-0" />
+                <BookOpen className="w-4 h-4 text-emerald-700 shrink-0" />
                 <span>دليل المستخدم</span>
               </button>
             </div>
 
             {/* Compact 3-Column Feature Strip Inside Same Card */}
             <div className="col-span-2 min-w-0 grid grid-cols-3 gap-2">
-              <div className="min-w-0 rounded-2xl bg-white/[0.07] border border-white/12 px-1.5 py-2.5 flex flex-col items-center justify-center gap-1 text-center">
-                <Headphones className="w-4 h-4 text-emerald-300 shrink-0" />
-                <span className="text-[10.5px] sm:text-[11px] font-bold text-white/95 leading-tight">
+              <div className="min-w-0 rounded-2xl bg-white/75 border border-slate-200/80 px-1.5 py-2.5 flex flex-col items-center justify-center gap-1 text-center">
+                <Headphones className="w-4 h-4 text-emerald-700 shrink-0" />
+                <span className="text-[10.5px] sm:text-[11px] font-bold text-slate-800 leading-tight">
                   استماع ونطق
                 </span>
               </div>
-              <div className="min-w-0 rounded-2xl bg-white/[0.07] border border-white/12 px-1.5 py-2.5 flex flex-col items-center justify-center gap-1 text-center">
-                <WifiOff className="w-4 h-4 text-sky-300 shrink-0" />
-                <span className="text-[10.5px] sm:text-[11px] font-bold text-white/95 leading-tight">
+              <div className="min-w-0 rounded-2xl bg-white/75 border border-slate-200/80 px-1.5 py-2.5 flex flex-col items-center justify-center gap-1 text-center">
+                <WifiOff className="w-4 h-4 text-sky-700 shrink-0" />
+                <span className="text-[10.5px] sm:text-[11px] font-bold text-slate-800 leading-tight">
                   دون إنترنت
                 </span>
               </div>
-              <div className="min-w-0 rounded-2xl bg-white/[0.07] border border-white/12 px-1.5 py-2.5 flex flex-col items-center justify-center gap-1 text-center">
-                <Layers className="w-4 h-4 text-amber-200 shrink-0" />
-                <span className="text-[10.5px] sm:text-[11px] font-bold text-white/95 leading-tight">
+              <div className="min-w-0 rounded-2xl bg-white/75 border border-slate-200/80 px-1.5 py-2.5 flex flex-col items-center justify-center gap-1 text-center">
+                <Layers className="w-4 h-4 text-amber-700 shrink-0" />
+                <span className="text-[10.5px] sm:text-[11px] font-bold text-slate-800 leading-tight">
                   بنك الأخطاء
                 </span>
               </div>
             </div>
 
             {/* Subtle Footer Line */}
-            <div className="col-span-2 text-[11px] text-slate-300/85 text-center pt-0.5 pb-0.5 leading-relaxed px-1">
+            <div className="col-span-2 text-[11px] text-slate-600 text-center pt-0.5 pb-0.5 leading-relaxed px-1">
               كودك تستلمه من رئيس القسم
-              <span aria-hidden="true" className="mx-1.5 text-white/30">
+              <span aria-hidden="true" className="mx-1.5 text-slate-300">
                 ·
               </span>
               يعمل دون إنترنت على جوالك
